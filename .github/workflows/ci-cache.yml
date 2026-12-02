@@ -1,0 +1,53 @@
+name: Warmup Main Build Cache
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/Cargo.lock"
+      - "pnpm-lock.yaml"
+      - "package.json"
+      - ".github/workflows/ci-cache.yml"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+jobs:
+  # 与 release.yml 保持完全相同的 job_id 与工作区配置，确保 swatinem/rust-cache 键值 100% 互通
+  publish-tauri:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "pnpm"
+
+      - name: Verify preinstalled Rust toolchain
+        shell: pwsh
+        run: |
+          rustc --version
+          cargo --version
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install dependencies & build frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Warmup Rust release dependencies cache
+        run: cargo build --release --manifest-path src-tauri/Cargo.toml
