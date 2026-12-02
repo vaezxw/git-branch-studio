@@ -1,17 +1,57 @@
 # Git Branch Studio
 
-面向研发流程的多仓库 Git 分支治理工作台（桌面端客户端）。结合 **SourceTree 风格的多分支图谱与精细代码操作** 和 **研发规范泳道治理能力**，解决团队日常开发中的分支混乱、`test` 环境污染、`hotfix` 漏合以及多项目并行切换问题。
+<p align="center">
+  <img src="./public/brand-icon.svg" width="72" height="72" alt="Git Branch Studio Logo" />
+</p>
+
+面向研发流程的多仓库 Git 分支治理工作台（桌面端客户端）。结合 **SourceTree 风格的多分支图谱与精细代码操作** 和 **研发规范泳道治理能力**，解决团队日常开发中的分支混乱、`test` 环境污染、`hotfix` 漏合以及多项目并行切换与慢加载问题。
+
+> **立即体验**：前往 [GitHub Releases](https://github.com/vaezxw/git-branch-studio/releases/latest) 下载 Windows 安装包（`.exe` / `.msi`），已安装 `v0.2.0` 及以上版本支持客户端内一键检测并自动升级。
+
+---
+
+## 界面展示
+
+<table>
+  <tr>
+    <td width="50%">
+      <p align="center"><strong>欢迎首页（iOS 27 液态玻璃风格）</strong></p>
+      <img src="./docs/images/01-home-liquid-glass.png" alt="欢迎首页 - iOS 27 液态玻璃风格" />
+    </td>
+    <td width="50%">
+      <p align="center"><strong>树形工作台 &amp; 多分支 DAG 图谱（深色主题）</strong></p>
+      <img src="./docs/images/02-tree-workbench.png" alt="树形工作台与多分支 DAG 图谱" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <p align="center"><strong>业务泳道拓扑画布 &amp; MR/CI 状态卡片</strong></p>
+      <img src="./docs/images/03-swimlane-canvas.png" alt="业务泳道拓扑画布" />
+    </td>
+    <td width="50%">
+      <p align="center"><strong>多仓总览看板 &amp; 跨仓批量治理</strong></p>
+      <img src="./docs/images/04-multi-repo-overview.png" alt="多仓总览与批量操作看板" />
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <p align="center"><strong>Hotfix 补丁漏合追踪与批量 Cherry-pick 回流中心</strong></p>
+      <img src="./docs/images/05-hotfix-tracker.png" width="82%" alt="Hotfix 漏合追踪与批量回流" />
+    </td>
+  </tr>
+</table>
 
 ---
 
 ## 一、核心功能概览
 
-### 1. 多仓库工作区管理
+### 1. 多仓库工作区管理与极速缓存
 - **顶部标签页切换**：支持同时打开多个本地 Git 仓库，各自保留独立的视图状态、选中分支与文件差异现场，支持启动自动恢复上次工作区。
-- **多仓总览与项目分组**：
-  - 支持将常用仓库按项目/团队分组管理；
-  - 支持选中父级目录一键递归扫描（兼容 Windows Junction 映射文件夹）并批量导入仓库；
-  - 支持对多个关联仓库（如前后端项目）执行 **批量 `Fetch All`** 与 **跨仓联动创建同名分支**。
+- **零进程高速目录扫描与并发轻量摘要**：选中父级目录一键递归扫描（兼容 Windows Junction 映射文件夹，自动过滤重型依赖目录）并直接读取 `.git/HEAD` 与 `.git/config`；多仓总览采用 4 并发限流与 5 秒单仓超时保护，单个卡顿仓库不会拖死全表。
+- **本地摘要持久化秒开**：各纳管仓库的当前分支、未提交改动、平台标识与 Hotfix 缺口实时写入本地缓存，客户端重启后 **0ms 秒开** 显示上次结果并静默校准。
+- **分组、批量操作与批量移除**：
+  - 支持按项目/团队分组管理；
+  - 支持多选执行 **批量 `Fetch All`**、**跨仓联动创建同名分支** 与 **批量移除（仅移出客户端纳管清单，绝不删除磁盘源码）**。
 
 ### 2. 树形列表工作台（默认首页）
 - **左栏（本地/远端双树 + 工作区入口）**：
@@ -40,7 +80,9 @@
 - **GitLab（含内网自建 + 跳过自签名 TLS）+ GitHub**：Token 加密存储于操作系统凭据管理器（Windows Credential Manager），在泳道节点卡片显示开放中的 MR/PR 与 CI 状态，并支持推送后一键创建 MR/PR。
 - **`.git` 文件系统监听**：独立监听每个打开仓库的 `.git/HEAD`、`refs/`、`packed-refs`、`.git/index` 与 `.git-workflow.json`，外部终端执行命令后客户端自动同步刷新。
 - **多模式主题与自定义主题色**：内置 **浅色、深色、跟随系统、iOS 27 液态玻璃风格（Liquid Glass）** 四套外观与专有切换图标，支持预设/任意 HEX 自定义强调色。
-- **内置安全检查更新**：集成 `tauri-plugin-updater` 与 `tauri-plugin-process`，基于 Ed25519 数字签名与 GitHub Releases `latest.json` 清单自动检查新版、一键下载校验并重启升级。
+- **内置安全检查更新与一键卸载**：
+  - 集成 `tauri-plugin-updater` 与 `tauri-plugin-process`，基于 Ed25519 数字签名与 GitHub Releases `latest.json` 清单自动检查新版，支持 Markdown 富文本更新说明预览与一键下载重启升级；
+  - 顶栏提供 **一键卸载客户端** 入口，自动识别 NSIS / MSI 安装包并释放主进程文件锁拉起系统卸载向导，支持按需同步清理本地缓存配置与系统凭据（绝不删改本地 Git 源码目录）。
 
 ---
 
@@ -59,6 +101,8 @@
 
 ```text
 git-branch-studio/
+├── docs/
+│   └── images/                       # 客户端核心功能与主题展示图
 ├── package.json
 ├── vite.config.ts
 ├── index.html
@@ -66,7 +110,7 @@ git-branch-studio/
 │   ├── api/tauri.ts                  # Tauri IPC 命令与事件订阅封装
 │   ├── types/git.ts                  # 前后端共享数据契约
 │   ├── stores/
-│   │   ├── useRepoStore.ts           # 多仓 Session Map 状态管理与持久化恢复
+│   │   ├── useRepoStore.ts           # 多仓 Session Map 状态管理与本地摘要缓存
 │   │   ├── useThemeStore.ts          # 四模外观（含 iOS 27 液态玻璃）与自定义主题色引擎
 │   │   └── useUpdateStore.ts         # GitHub Releases 自动检测更新与安装状态管理
 │   ├── mocks/demoRepo.ts             # 纯浏览器演示模式只读数据
@@ -75,9 +119,11 @@ git-branch-studio/
 │   │   └── roles.ts                  # 分支角色元数据与时间格式化
 │   ├── components/
 │   │   ├── BrandLogo.tsx             # 与任务栏同源的统一品牌矢量徽标
+│   │   ├── MarkdownPreview.tsx       # 更新日志 Markdown 富文本安全预览组件
 │   │   ├── ThemeSwitcher.tsx         # 浅色/深色/跟随系统/液态玻璃切换与调色盘
 │   │   ├── UpdateModal.tsx           # 版本更新弹窗与顶栏更新徽章入口
-│   │   ├── RepoTabBar.tsx            # 顶部品牌锚点、多仓标签页与主题开关栏
+│   │   ├── UninstallModal.tsx        # 客户端一键卸载与配置凭据清理弹窗
+│   │   ├── RepoTabBar.tsx            # 顶部品牌锚点、多仓标签页、卸载与主题栏
 │   │   ├── TopBar.tsx                # 单仓 Sync (Fetch/Pull/Push) 与治理操作栏
 │   │   ├── CommitGraphPanel.tsx      # 多分支 DAG 图谱表格与筛选工具栏
 │   │   ├── DiffViewer.tsx            # Diff 对比与完整文件内容双模查看器

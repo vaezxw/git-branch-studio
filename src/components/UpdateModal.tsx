@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { openExternalUrl } from "../api/tauri";
+import { MarkdownPreview } from "./MarkdownPreview";
 import { useUninstallModalStore } from "./UninstallModal";
 import {
   GITHUB_RELEASES_URL,
@@ -138,13 +139,18 @@ export function UpdateModal() {
               </div>
 
               {releaseNotes && (
-                <div className="rounded-xl border border-[#1E2636] bg-[#0B0E14] p-3 space-y-1.5">
-                  <div className="text-[11px] font-medium text-slate-400">
-                    更新说明
+                <div className="gbs-glass-inset rounded-xl border border-[#1E2636] bg-[#0B0E14] p-3.5 space-y-2">
+                  <div className="flex items-center justify-between border-b border-[#1A2130] pb-1.5">
+                    <span className="text-[11px] font-semibold text-slate-400">
+                      更新说明
+                    </span>
+                    <span className="text-[10px] text-slate-500">
+                      Release Notes
+                    </span>
                   </div>
-                  <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-sans text-[11px] text-slate-300 leading-relaxed">
-                    {releaseNotes}
-                  </pre>
+                  <div className="max-h-48 overflow-auto pr-1">
+                    <MarkdownPreview content={releaseNotes} />
+                  </div>
                 </div>
               )}
 
