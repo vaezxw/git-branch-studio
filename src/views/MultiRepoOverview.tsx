@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { ThemedSelect } from "../components/ThemedSelect";
 import { useRepoStore } from "../stores/useRepoStore";
 
 function basename(path: string): string {
@@ -507,7 +508,7 @@ export function MultiRepoOverview() {
                         <td className="py-3 px-3">
                           <button
                             type="button"
-                            onClick={() => switchRepoTab(path)}
+                            onClick={() => switchRepoTab(path, true)}
                             className="text-left group cursor-pointer"
                           >
                             <div className="flex items-center gap-2">
@@ -623,22 +624,21 @@ export function MultiRepoOverview() {
                               repoGroups.every(
                                 (g) => !g.repoPaths.includes(path)
                               ) && (
-                                <select
+                                <ThemedSelect
                                   value=""
-                                  onChange={(e) => {
-                                    if (e.target.value) {
-                                      toggleRepoInGroup(e.target.value, path);
+                                  onChange={(val) => {
+                                    if (val) {
+                                      toggleRepoInGroup(val, path);
                                     }
                                   }}
-                                  className="rounded bg-[#0B0E14] border border-[#1E2636] text-[10px] text-slate-400 px-1.5 py-0.5"
-                                >
-                                  <option value="">+ 分组</option>
-                                  {repoGroups.map((g) => (
-                                    <option key={g.id} value={g.id}>
-                                      {g.name}
-                                    </option>
-                                  ))}
-                                </select>
+                                  placeholder="+ 分组"
+                                  options={repoGroups.map((g) => ({
+                                    value: g.id,
+                                    label: g.name,
+                                  }))}
+                                  size="xs"
+                                  menuMinWidth={130}
+                                />
                               )}
                           </div>
                         </td>
@@ -647,7 +647,7 @@ export function MultiRepoOverview() {
                           <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => switchRepoTab(path)}
+                              onClick={() => switchRepoTab(path, true)}
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-200 cursor-pointer"
                             >
                               <span>打开</span>

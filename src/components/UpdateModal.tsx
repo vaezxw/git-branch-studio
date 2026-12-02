@@ -2,15 +2,22 @@ import {
   AlertCircle,
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
   DownloadCloud,
   ExternalLink,
+  History,
   Loader2,
   PackageX,
   RefreshCw,
   Sparkles,
   X,
 } from "lucide-react";
+import { useState } from "react";
 import { openExternalUrl } from "../api/tauri";
+import {
+  getChangelogForVersion,
+  getOlderChangelogs,
+} from "../data/changelog";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { useUninstallModalStore } from "./UninstallModal";
 import {
@@ -26,6 +33,7 @@ function formatBytes(bytes: number): string {
 }
 
 export function UpdateModal() {
+  const [historyExpanded, setHistoryExpanded] = useState(false);
   const {
     currentVersion,
     status,
@@ -44,6 +52,10 @@ export function UpdateModal() {
   if (!modalOpen) return null;
 
   const isBusy = status === "checking" || status === "downloading";
+  const hasAvailableUpdate =
+    status === "available" || status === "downloading" || status === "ready";
+  const currentEntry = getChangelogForVersion(currentVersion);
+  const olderEntries = getOlderChangelogs(currentEntry.version);
   const percent =
     totalBytes > 0
       ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100))
@@ -51,7 +63,7 @@ export function UpdateModal() {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="gbs-popover w-full max-w-lg rounded-2xl border border-[#263147] bg-[#111622] shadow-2xl overflow-hidden flex flex-col">
+      <div className="gbs-popover w-full max-w-xl rounded-2xl border border-[#263147] bg-[#111622] shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
         {/* 顶栏 */}
         <div className="px-5 py-3.5 border-b border-[#1E2636] bg-[#141B29] flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -71,7 +83,7 @@ export function UpdateModal() {
         </div>
 
         {/* 主体内容 */}
-        <div className="p-5 space-y-4 text-xs">
+        <div className="p-5 space-y-4 text-xs overflow-y-auto flex-1">
           {/* 当前版本与目标版本胶囊对比 */}
           <div className="rounded-xl border border-[#1E2636] bg-[#0B0E14] px-4 py-3 flex items-center justify-between gap-3">
             <div>
@@ -203,6 +215,67 @@ export function UpdateModal() {
               </div>
             </div>
           )}
+
+          {/* 当前版本更新介绍与历史变更折叠 */}
+          <div className="gbs-glass-inset rounded-xl border border-[#1E2636] bg-[#0B0E14] p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 border-b border-[#1A2130] pb-1.5">
+              <span className="text-[11px] font-semibold text-slate-200 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+                <span>
+                  当前版本介绍 · v{currentEntry.version}（{currentEntry.title}）
+                </span>
+              </span>
+              <span className="text-[10px] font-mono-code text-slate-500 shrink-0">
+                {currentEntry.date}
+              </span>
+            </div>
+            <div
+              className={`overflow-auto pr-1 ${
+                hasAvailableUpdate ? "max-h-28" : "max-h-48"
+              }`}
+            >
+              <MarkdownPreview content={currentEntry.notes} />
+            </div>
+
+            {olderEntries.length > 0 && (
+              <div className="pt-1 border-t border-[#1A2130]">
+                <button
+                  type="button"
+                  onClick={() => setHistoryExpanded((v) => !v)}
+                  className="w-full flex items-center justify-between py-1 text-[11px] text-slate-400 hover:text-slate-200 cursor-pointer"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <History className="w-3 h-3 text-slate-400" />
+                    <span>查看更早版本更新记录 ({olderEntries.length})</span>
+                  </span>
+                  <ChevronDown
+                    data-open={historyExpanded ? "true" : "false"}
+                    className="gbs-chevron w-3.5 h-3.5 text-slate-400"
+                  />
+                </button>
+                {historyExpanded && (
+                  <div className="mt-2 max-h-40 overflow-auto space-y-3 pr-1">
+                    {olderEntries.map((entry) => (
+                      <div
+                        key={entry.version}
+                        className="rounded-lg border border-[#1E2636] bg-[#121721]/60 p-2.5 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="font-mono-code font-semibold text-cyan-300">
+                            v{entry.version} · {entry.title}
+                          </span>
+                          <span className="text-[10px] font-mono-code text-slate-500">
+                            {entry.date}
+                          </span>
+                        </div>
+                        <MarkdownPreview content={entry.notes} />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* 底部操作区 */}
@@ -288,9 +361,8 @@ export function UpdateBadgeButton() {
   const isChecking = status === "checking";
 
   const handleClick = () => {
-    if (hasUpdate || isDownloading || status === "ready") {
-      openModal();
-    } else {
+    openModal();
+    if (!hasUpdate && !isDownloading && !isChecking && status !== "ready") {
       void checkForUpdates(false);
     }
   };

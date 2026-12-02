@@ -59,7 +59,7 @@ export function CommitDrawer() {
 
   return (
     <>
-      <aside className="gbs-glass-pane gbs-drawer-pane w-[460px] shrink-0 border-l border-[#1E2636] bg-[#0F141D] flex flex-col h-full overflow-hidden">
+      <aside className="gbs-glass-pane gbs-drawer-pane gbs-animate-drawer w-[460px] shrink-0 border-l border-[#1E2636] bg-[#0F141D] flex flex-col h-full overflow-hidden">
         <div className="p-4 border-b border-[#1E2636] space-y-3">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 space-y-1.5">

@@ -3,6 +3,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { create } from "zustand";
 import { isTauriRuntime } from "../api/tauri";
+import { APP_RELEASES_URL, APP_VERSION } from "../data/changelog";
 
 export type UpdateStatus =
   | "idle"
@@ -33,11 +34,10 @@ interface UpdateState {
   installUpdate: () => Promise<void>;
 }
 
-export const GITHUB_RELEASES_URL =
-  "https://github.com/vaezxw/git-branch-studio/releases";
+export const GITHUB_RELEASES_URL = APP_RELEASES_URL;
 
 export const useUpdateStore = create<UpdateState>((set, get) => ({
-  currentVersion: "0.1.0",
+  currentVersion: APP_VERSION,
   status: "idle",
   modalOpen: false,
   pendingUpdate: null,

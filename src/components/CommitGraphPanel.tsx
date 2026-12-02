@@ -17,6 +17,7 @@ import {
   type GraphRowLayout,
 } from "../utils/commitGraphLayout";
 import { formatDateTime } from "../utils/roles";
+import { ThemedSelect } from "./ThemedSelect";
 
 const ROW_HEIGHT = 30;
 const COL_STEP = 14;
@@ -261,10 +262,10 @@ export function CommitGraphPanel() {
       <div className="gbs-pane-header h-10 shrink-0 px-3 border-b border-[#1E2636] bg-[#0F141D] flex items-center justify-between gap-2 text-xs overflow-x-auto no-scrollbar">
         <div className="flex items-center gap-2 shrink-0">
           {/* 范围切换：所有分支 vs 当前选中分支 */}
-          <select
+          <ThemedSelect
             value={graphScope}
-            onChange={(e) => {
-              const scope = e.target.value as "all" | "branch";
+            onChange={(val) => {
+              const scope = val as "all" | "branch";
               void loadCommitGraph({
                 scope,
                 branchOverride:
@@ -273,13 +274,15 @@ export function CommitGraphPanel() {
                     : null,
               });
             }}
-            className="rounded-md bg-[#161D2B] border border-[#263147] px-2 py-1 text-xs text-slate-200 focus:outline-none focus:border-cyan-500 cursor-pointer"
-          >
-            <option value="all">所有分支 (全仓图谱)</option>
-            <option value="branch">
-              仅选中分支 ({selectedBranch?.name ?? snapshot.currentBranch})
-            </option>
-          </select>
+            options={[
+              { value: "all", label: "所有分支 (全仓图谱)" },
+              {
+                value: "branch",
+                label: `仅选中分支 (${selectedBranch?.name ?? snapshot.currentBranch})`,
+              },
+            ]}
+            menuMinWidth={200}
+          />
 
           <label className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md hover:bg-[#161D2B] text-slate-300 cursor-pointer">
             <input
@@ -293,18 +296,19 @@ export function CommitGraphPanel() {
             <span>显示远程分支</span>
           </label>
 
-          <select
+          <ThemedSelect
             value={graphSortMode}
-            onChange={(e) =>
+            onChange={(val) =>
               void loadCommitGraph({
-                sortMode: e.target.value as "date" | "topo",
+                sortMode: val as "date" | "topo",
               })
             }
-            className="rounded-md bg-[#161D2B] border border-[#263147] px-2 py-1 text-xs text-slate-200 focus:outline-none focus:border-cyan-500 cursor-pointer"
-          >
-            <option value="date">按日期排序</option>
-            <option value="topo">按拓扑排序</option>
-          </select>
+            options={[
+              { value: "date", label: "按日期排序" },
+              { value: "topo", label: "按拓扑排序" },
+            ]}
+            menuMinWidth={130}
+          />
 
           {/* 选中非当前分支时的快捷同步操作 */}
           {selectedBranch && !selectedBranch.isCurrent && (

@@ -173,6 +173,15 @@ export function applyThemeToDocument(mode: ThemeMode, rawAccent: string): Resolv
     );
   }
 
+  // 同步通知 Tauri 原生窗口深浅风格（保证窗口边框阴影与系统弹窗谐调）
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    void import("@tauri-apps/api/window")
+      .then(({ getCurrentWindow }) =>
+        getCurrentWindow().setTheme(resolved === "dark" ? "dark" : "light")
+      )
+      .catch(() => {});
+  }
+
   return resolved;
 }
 

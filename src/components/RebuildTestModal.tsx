@@ -11,6 +11,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { useRepoStore } from "../stores/useRepoStore";
 import { getRoleMeta } from "../utils/roles";
+import { ThemedSelect } from "./ThemedSelect";
 
 export function RebuildTestModal() {
   const {
@@ -111,17 +112,18 @@ export function RebuildTestModal() {
               <label className="text-slate-300 font-medium block">
                 1. 干净基线分支
               </label>
-              <select
+              <ThemedSelect
                 value={baseBranch}
-                onChange={(e) => setBaseBranch(e.target.value)}
-                className="w-full rounded-lg bg-[#0B0E14] border border-[#1E2636] px-3 py-2 text-slate-100 font-mono-code focus:outline-none focus:border-amber-500"
-              >
-                {snapshot.branches.map((b) => (
-                  <option key={b.name} value={b.name}>
-                    {b.name} ({b.role})
-                  </option>
-                ))}
-              </select>
+                onChange={setBaseBranch}
+                options={snapshot.branches.map((b) => ({
+                  value: b.name,
+                  label: b.name,
+                  badge: b.role,
+                }))}
+                size="md"
+                mono
+                className="w-full"
+              />
             </div>
 
             <div className="space-y-1.5">

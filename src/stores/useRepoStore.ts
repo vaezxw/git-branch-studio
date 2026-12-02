@@ -422,8 +422,9 @@ interface RepoState {
   restoreWorkspace: () => Promise<void>;
   openHome: () => void;
   openOverview: () => void;
-  switchRepoTab: (repoPath: string) => void;
+  switchRepoTab: (repoPath: string, bringToFront?: boolean) => void;
   closeRepoTab: (repoPath: string) => Promise<void>;
+  closeOtherRepoTabs: (keepRepoPath: string) => Promise<void>;
   scanDirectoryForRepos: () => Promise<ScannedRepoItem[]>;
   clearScannedCandidates: () => void;
   addReposToWorkspace: (paths: string[], groupId?: string) => Promise<void>;
@@ -684,13 +685,21 @@ export const useRepoStore = create<RepoState>((set, get) => {
       });
     },
 
-    switchRepoTab: (repoPath) => {
-      const existing = get().sessions[repoPath];
+    switchRepoTab: (repoPath, bringToFront = false) => {
+      const state = get();
+      const existing = state.sessions[repoPath];
       saveStringItem(ACTIVE_REPO_KEY, repoPath);
+
+      let nextOpened = state.openedRepoPaths;
+      if (bringToFront || !nextOpened.includes(repoPath)) {
+        nextOpened = [repoPath, ...nextOpened.filter((p) => p !== repoPath)];
+        saveJsonItem(OPENED_REPOS_KEY, nextOpened);
+      }
 
       if (existing) {
         set({
           activeRepoPath: repoPath,
+          openedRepoPaths: nextOpened,
           ...projectSessionToTop(existing),
         });
         if (existing.selectedBranch && existing.commits.length === 0) {
@@ -703,9 +712,49 @@ export const useRepoStore = create<RepoState>((set, get) => {
           void get().loadWorkingStatus(repoPath);
         }
       } else {
-        set({ activeRepoPath: repoPath });
+        set({
+          activeRepoPath: repoPath,
+          openedRepoPaths: nextOpened,
+        });
         void get().openRepo(repoPath, false, true);
       }
+    },
+
+    closeOtherRepoTabs: async (keepRepoPath) => {
+      const state = get();
+      const toClose = state.openedRepoPaths.filter((p) => p !== keepRepoPath);
+      if (toClose.length === 0) return;
+
+      const nextOpened = state.openedRepoPaths.includes(keepRepoPath)
+        ? [keepRepoPath]
+        : [];
+      const nextSessions: Record<string, RepoSession> = {};
+      if (state.sessions[keepRepoPath]) {
+        nextSessions[keepRepoPath] = state.sessions[keepRepoPath];
+      }
+
+      saveJsonItem(OPENED_REPOS_KEY, nextOpened);
+      if (nextOpened.length > 0) {
+        saveStringItem(ACTIVE_REPO_KEY, keepRepoPath);
+      }
+
+      const targetSession = nextSessions[keepRepoPath] ?? null;
+      set({
+        openedRepoPaths: nextOpened,
+        sessions: nextSessions,
+        activeRepoPath: nextOpened.length > 0 ? keepRepoPath : null,
+        ...projectSessionToTop(targetSession),
+      });
+
+      if (api.isTauriRuntime()) {
+        for (const p of toClose) {
+          if (!p.startsWith("demo://")) {
+            void api.unwatchRepository(p).catch(() => {});
+          }
+        }
+      }
+
+      get().pushToast("info", `已关闭其余 ${toClose.length} 个仓库标签页`);
     },
 
     closeRepoTab: async (repoPath) => {
@@ -1234,7 +1283,9 @@ export const useRepoStore = create<RepoState>((set, get) => {
 
         const shouldAddTab = activate || state.openedRepoPaths.includes(realPath);
         const nextOpened = shouldAddTab
-          ? Array.from(new Set([...state.openedRepoPaths, realPath]))
+          ? activate && !preserveSelection
+            ? [realPath, ...state.openedRepoPaths.filter((p) => p !== realPath)]
+            : Array.from(new Set([...state.openedRepoPaths, realPath]))
           : state.openedRepoPaths;
         saveJsonItem(OPENED_REPOS_KEY, nextOpened);
 

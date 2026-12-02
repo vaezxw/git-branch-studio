@@ -1,0 +1,84 @@
+import pkg from "../../package.json";
+
+export const APP_VERSION = pkg.version;
+
+export const APP_REPO_URL = "https://github.com/vaezxw/git-branch-studio";
+export const APP_RELEASES_URL =
+  "https://github.com/vaezxw/git-branch-studio/releases";
+export const APP_LATEST_RELEASE_URL =
+  "https://github.com/vaezxw/git-branch-studio/releases/latest";
+export const APP_ISSUES_URL =
+  "https://github.com/vaezxw/git-branch-studio/issues";
+
+export interface ChangelogEntry {
+  version: string;
+  date: string;
+  title: string;
+  notes: string;
+}
+
+export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: "0.3.2",
+    date: "2026-12-02",
+    title: "一体化主题标题栏、顶栏收纳与细腻微交互",
+    notes: `### 本版重点优化
+- **一体化主题跟随标题栏**：桌面窗口顶部全面融合当前外观主题（浅色 / 深色 / 跟随系统 / iOS 27 液态玻璃），告别黑色原生边框条，并支持空白处拖拽与双击最大化。
+- **顶栏减负与多仓标签定位增强**：
+  - 消除重复「首页」入口，点击左上角 **Logo** 弹出全新「关于与分享」中心（含版本、作者、联系方式与一键复制分享文案）；
+  - 外观主题与调色盘收纳为精致单胶囊，卸载与系统入口优雅归类至右侧 **\`⋯\`** 更多菜单；
+  - 新开或从总览切入的仓库动态提至标签最前，多标签自动平滑居中滚动，支持 **左右翻页按钮、鼠标滚轮横向滚动** 与 **已开仓库快捷下拉定位器**。
+- **更新中心展示当前版本介绍**：即使当前已是最新版本，也能在检查更新弹窗内随时阅读本版本与历史版本特性说明。
+- **全站主题自适应下拉框与温柔微动效**：引入 \`ThemedSelect\` 主题下拉面板替换系统默认控件，并为弹窗、下拉菜单、标签页与抽屉注入克制顺滑的入场过渡动画。`,
+  },
+  {
+    version: "0.3.1",
+    date: "2026-12-02",
+    title: "更新说明 Markdown 预览 & README 图文展示",
+    notes: `### 核心改进
+- **更新说明富文本预览**：客户端更新弹窗新增轻量安全 \`MarkdownPreview\` 组件，支持标题、加粗列表、代码块与外链渲染，告别原始 Markdown 源码展示。
+- **仓库展示完善**：为 GitHub 主页补充了 iOS 27 液态玻璃首页、树形 DAG 图谱、业务泳道画布、多仓总览及 Hotfix 漏合追踪 5 张演示截图。`,
+  },
+  {
+    version: "0.3.0",
+    date: "2026-12-02",
+    title: "多仓零进程扫描、摘要缓存秒开、批量移除与一键卸载",
+    notes: `### 核心改进
+- **极速扫描与轻量摘要**：常规仓库零进程解析 \`.git/HEAD\` 与 \`.git/config\`；多仓总览采用 4 并发限流与 5 秒硬超时保护，防止个别大型仓库卡死全表。
+- **本地缓存重启秒开**：纳管仓库状态自动持久化缓存，重启客户端 0ms 呈现上次结果并后台静默校准。
+- **新增工具能力**：多仓总览新增 **批量移除** 功能，客户端内置 **一键卸载与清理凭据** 入口。`,
+  },
+  {
+    version: "0.2.0",
+    date: "2026-12-02",
+    title: "内置安全自动热更新 & iOS 27 液态玻璃外观",
+    notes: `### 核心改进
+- 集成 \`tauri-plugin-updater\` 与 \`tauri-plugin-process\`，支持基于 Ed25519 数字签名的客户端一键检查更新、下载并重启升级。
+- 推出浅色、深色、跟随系统、**iOS 27 液态玻璃**四模外观及自定义主题色引擎。`,
+  },
+];
+
+export function getChangelogForVersion(version: string): ChangelogEntry {
+  const normalized = version.replace(/^v/i, "").trim();
+  return (
+    CHANGELOG_ENTRIES.find((item) => item.version === normalized) ??
+    CHANGELOG_ENTRIES[0]
+  );
+}
+
+export function getOlderChangelogs(currentVersion: string): ChangelogEntry[] {
+  const toNums = (v: string) =>
+    v
+      .replace(/^v/i, "")
+      .split(".")
+      .map((n) => parseInt(n, 10) || 0);
+  const cur = toNums(currentVersion);
+  return CHANGELOG_ENTRIES.filter((item) => {
+    const target = toNums(item.version);
+    for (let i = 0; i < 3; i++) {
+      if ((target[i] ?? 0) < (cur[i] ?? 0)) return true;
+      if ((target[i] ?? 0) > (cur[i] ?? 0)) return false;
+    }
+    return false;
+  });
+}

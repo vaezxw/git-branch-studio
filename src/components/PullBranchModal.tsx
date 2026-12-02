@@ -21,6 +21,7 @@ import {
   getRoleMeta,
   stripRemotePrefixClient,
 } from "../utils/roles";
+import { ThemedSelect } from "./ThemedSelect";
 
 export function PullBranchModal() {
   const {
@@ -294,25 +295,19 @@ export function PullBranchModal() {
             <label className="block text-slate-300 font-medium">
               从远端拉取
             </label>
-            <div className="relative">
-              <select
-                value={selectedRemote}
-                onChange={(e) => handleRemoteChange(e.target.value)}
-                disabled={remotes.length === 0 || pullingBranch}
-                className="w-full rounded-lg bg-[#0B0E14] border border-[#263147] pl-3 pr-8 py-2 text-xs font-mono-code text-slate-100 focus:outline-none focus:border-cyan-500 appearance-none cursor-pointer disabled:opacity-50"
-              >
-                {remotes.length === 0 ? (
-                  <option value="">未配置远程仓库</option>
-                ) : (
-                  remotes.map((r) => (
-                    <option key={r.name} value={r.name}>
-                      {r.name}
-                    </option>
-                  ))
-                )}
-              </select>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            </div>
+            <ThemedSelect
+              value={selectedRemote}
+              onChange={handleRemoteChange}
+              disabled={remotes.length === 0 || pullingBranch}
+              placeholder="未配置远程仓库"
+              options={remotes.map((r) => ({
+                value: r.name,
+                label: r.name,
+              }))}
+              size="md"
+              mono
+              className="w-full"
+            />
             <div className="px-3 py-1.5 rounded-lg bg-[#0B0E14]/70 border border-[#1B2231] text-[11px] font-mono-code text-slate-400 truncate flex items-center gap-1.5">
               <Cloud className="w-3 h-3 text-slate-500 shrink-0" />
               <span className="truncate">
@@ -332,7 +327,7 @@ export function PullBranchModal() {
                   type="button"
                   disabled={pullingBranch || remotes.length === 0}
                   onClick={() => setDropdownOpen((v) => !v)}
-                  className="w-full h-9 px-3 rounded-lg bg-[#0B0E14] border border-[#263147] hover:border-[#344462] text-left flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-50"
+                  className="gbs-glass-inset w-full h-9 px-3 rounded-lg bg-[#0B0E14] border border-[#263147] hover:border-[#344462] text-left flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-50"
                 >
                   {selectedRemoteBranch ? (
                     <span className="flex items-center gap-2 min-w-0">
@@ -361,12 +356,18 @@ export function PullBranchModal() {
                         : `远端 ${selectedRemote} 暂无缓存分支，请点击右侧刷新`}
                     </span>
                   )}
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <ChevronDown
+                    data-open={dropdownOpen ? "true" : "false"}
+                    className="gbs-chevron w-3.5 h-3.5 text-slate-500 shrink-0"
+                  />
                 </button>
 
                 {/* 下拉搜索面板 */}
                 {dropdownOpen && (
-                  <div className="absolute left-0 right-0 top-10 z-30 rounded-xl bg-[#0F141D] border border-[#2D3B55] shadow-2xl overflow-hidden">
+                  <div
+                    className="gbs-popover gbs-animate-popover absolute left-0 right-0 top-10 z-30 rounded-xl bg-[#0F141D] border border-[#2D3B55] shadow-2xl overflow-hidden"
+                    style={{ transformOrigin: "top center" }}
+                  >
                     <div className="p-2 border-b border-[#1E2636] flex items-center gap-1.5 bg-[#141B29]">
                       <Search className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                       <input

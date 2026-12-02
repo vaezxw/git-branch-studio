@@ -17,6 +17,7 @@ import {
   subscribeRepoFsChange,
   subscribeRepoIndexChange,
 } from "./api/tauri";
+import { AboutModal } from "./components/AboutModal";
 import { BackupModal } from "./components/BackupModal";
 import { BrandLogo } from "./components/BrandLogo";
 import { CommitDrawer } from "./components/CommitDrawer";
@@ -28,8 +29,14 @@ import { RebuildTestModal } from "./components/RebuildTestModal";
 import { RepoTabBar } from "./components/RepoTabBar";
 import { ThemeSwitcher } from "./components/ThemeSwitcher";
 import { TopBar } from "./components/TopBar";
-import { UninstallModal, UninstallToolbarButton } from "./components/UninstallModal";
+import { BrandAboutButton, SystemMoreMenuButton } from "./components/TopbarMenus";
+import { UninstallModal } from "./components/UninstallModal";
 import { UpdateBadgeButton, UpdateModal } from "./components/UpdateModal";
+import {
+  handleTitlebarDoubleClick,
+  handleTitlebarMouseDown,
+  WindowControls,
+} from "./components/WindowControls";
 import { useRepoStore } from "./stores/useRepoStore";
 import { useUpdateStore } from "./stores/useUpdateStore";
 import { CustomerMatrixView } from "./views/CustomerMatrixView";
@@ -132,17 +139,17 @@ export function App() {
       {showTabBar ? (
         <RepoTabBar />
       ) : (
-        <header className="gbs-glass-topbar relative z-30 h-11 shrink-0 bg-[#080B10] border-b border-[#19202E] px-4 flex items-center justify-between gap-3 select-none">
-          <div className="flex items-center gap-2.5">
-            <BrandLogo size={24} className="rounded-[6px] shadow-sm" />
-            <span className="text-xs font-semibold tracking-tight text-slate-100">
-              Git Branch Studio
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
+        <header
+          onMouseDown={handleTitlebarMouseDown}
+          onDoubleClick={handleTitlebarDoubleClick}
+          className="gbs-glass-topbar relative z-30 h-10 shrink-0 bg-[#080B10] border-b border-[#19202E] px-2.5 flex items-center justify-between gap-2 select-none"
+        >
+          <BrandAboutButton />
+          <div className="flex items-center gap-1.5">
             <UpdateBadgeButton />
-            <UninstallToolbarButton />
             <ThemeSwitcher />
+            <SystemMoreMenuButton />
+            <WindowControls />
           </div>
         </header>
       )}
@@ -362,6 +369,7 @@ export function App() {
       <BackupModal />
       <PlatformSettingsModal />
       <UpdateModal />
+      <AboutModal />
       <UninstallModal />
 
       {toasts.length > 0 && (
@@ -369,7 +377,7 @@ export function App() {
           {toasts.map((t) => (
             <div
               key={t.id}
-              className={`px-3.5 py-2.5 rounded-xl border shadow-xl text-xs flex items-center justify-between gap-3 ${
+              className={`gbs-animate-toast px-3.5 py-2.5 rounded-xl border shadow-xl text-xs flex items-center justify-between gap-3 ${
                 t.type === "error"
                   ? "bg-rose-950/90 border-rose-500/40 text-rose-200"
                   : t.type === "success"

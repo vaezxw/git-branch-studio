@@ -203,56 +203,32 @@ export function ThemeSwitcher() {
     }
   };
 
-  return (
-    <div ref={wrapRef} className="relative flex items-center gap-1.5 shrink-0">
-      {/* 四模紧凑直观切换胶囊 */}
-      <div
-        className="h-7 p-0.5 rounded-lg bg-[#121721] border border-[#222C40] flex items-center gap-0.5"
-        role="group"
-        aria-label="外观模式切换"
-      >
-        {MODE_OPTIONS.map((item) => {
-          const active = mode === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setMode(item.id)}
-              title={`${item.label} · ${item.desc}`}
-              className={`h-6 px-1.5 rounded-md flex items-center gap-1 text-[11px] transition-all cursor-pointer ${
-                active
-                  ? "bg-[#1D283B] text-cyan-300 border border-cyan-500/40 shadow-sm"
-                  : "text-slate-400 hover:text-slate-200 hover:bg-[#182030] border border-transparent"
-              }`}
-            >
-              {item.renderIcon(active)}
-              {item.id === "liquid-glass" && (
-                <span className="hidden xl:inline text-[10px] font-medium whitespace-nowrap">
-                  玻璃态
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
+  const activeOption =
+    MODE_OPTIONS.find((item) => item.id === mode) ?? MODE_OPTIONS[1];
 
-      {/* 自定义主题色按钮 */}
+  return (
+    <div ref={wrapRef} className="relative flex items-center shrink-0">
+      {/* 收纳式主题与配色胶囊触发按钮 */}
       <button
         ref={triggerBtnRef}
         type="button"
         onClick={() => setPopoverOpen((v) => !v)}
-        className={`h-7 px-2 rounded-lg border flex items-center gap-1.5 text-[11px] transition-colors cursor-pointer ${
+        className={`h-7 px-2 rounded-lg border flex items-center gap-1.5 text-[11px] cursor-pointer ${
           popoverOpen
-            ? "bg-[#192438] border-cyan-500/50 text-cyan-300"
+            ? "bg-[#192438] border-cyan-500/50 text-cyan-300 shadow-sm"
             : "bg-[#121721] hover:bg-[#1A2232] border-[#222C40] text-slate-300"
         }`}
-        title="自定义主题色与外观细节"
+        title={`当前主题：${activeOption.label} · 点击切换风格与自定义主题色`}
       >
+        {activeOption.renderIcon(true)}
+        <span className="hidden 2xl:inline text-[11px] font-medium whitespace-nowrap">
+          {activeOption.id === "liquid-glass" ? "玻璃态" : activeOption.label}
+        </span>
         <span
-          className="w-2.5 h-2.5 rounded-full ring-1 ring-white/40 shadow-sm"
+          className="w-2 h-2 rounded-full ring-1 ring-white/40 shadow-sm shrink-0"
           style={{ backgroundColor: accentHex }}
         />
-        <Palette className="w-3.5 h-3.5 text-slate-400" />
+        <Palette className="w-3 h-3 text-slate-400 shrink-0" />
       </button>
 
       {/* 通过 Portal 渲染到 body 最顶层，彻底免疫父级 backdrop-filter 遮挡 */}
@@ -260,7 +236,7 @@ export function ThemeSwitcher() {
         createPortal(
           <div
             ref={popoverRef}
-            className="gbs-popover fixed z-[9999] w-72 rounded-2xl bg-[#111622] border border-[#263147] shadow-2xl p-3.5 space-y-3.5 text-xs"
+            className="gbs-popover gbs-animate-popover fixed z-[9999] w-72 rounded-2xl bg-[#111622] border border-[#263147] shadow-2xl p-3.5 space-y-3.5 text-xs"
             style={{
               top: `${popoverPos.top}px`,
               right: `${popoverPos.right}px`,
