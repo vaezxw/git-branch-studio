@@ -1,0 +1,26 @@
+[package]
+name = "git-branch-studio"
+version = "0.1.0"
+description = "面向研发流程的 Git 分支治理工作台"
+authors = ["Git Branch Studio"]
+edition = "2021"
+
+[lib]
+name = "git_branch_studio_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+tokio = { version = "1", features = ["process", "sync", "rt-multi-thread", "time"] }
+thiserror = "2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
+keyring = "3"
+notify = "8"
+url = "2"

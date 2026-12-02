@@ -1,0 +1,341 @@
+export type BranchRole =
+  | "production"
+  | "release"
+  | "integration"
+  | "feature"
+  | "hotfix"
+  | "customer"
+  | "other";
+
+export interface PlatformConfig {
+  type: string;
+  host: string | null;
+}
+
+export interface BranchRuleConfig {
+  pattern: string;
+  role: string;
+  protected: boolean;
+  rebuildable: boolean;
+  base: string | null;
+}
+
+export interface FlowDenyRule {
+  from: string;
+  to: string;
+  reason: string;
+}
+
+export interface FlowRulesConfig {
+  deny: FlowDenyRule[];
+}
+
+export interface HotfixTrackingConfig {
+  sourceRoles: string[];
+  mustSyncToRoles: string[];
+}
+
+export interface WorkflowConfig {
+  version: string;
+  platform: PlatformConfig;
+  branches: Record<string, BranchRuleConfig>;
+  flowRules: FlowRulesConfig;
+  hotfixTracking: HotfixTrackingConfig;
+}
+
+export interface RemoteInfo {
+  name: string;
+  url: string;
+}
+
+export interface RemoteBranchInfo {
+  name: string;
+  remoteName: string;
+  shortName: string;
+  role: BranchRole | string;
+  commitHash: string;
+  commitTime: number;
+  author: string;
+  subject: string;
+}
+
+export interface BranchInfo {
+  name: string;
+  shortName: string;
+  fullRef: string;
+  role: BranchRole | string;
+  isProtected: boolean;
+  isCurrent: boolean;
+  hasRemote: boolean;
+  isRemoteOnly: boolean;
+  upstreamName?: string | null;
+  upstreamAhead?: number;
+  upstreamBehind?: number;
+  commitHash: string;
+  commitTime: number;
+  author: string;
+  subject: string;
+  ahead: number;
+  behind: number;
+}
+
+export interface RepoSnapshot {
+  repoPath: string;
+  repoName: string;
+  currentBranch: string;
+  baseBranch: string;
+  dirtyFiles: number;
+  remoteUrl: string | null;
+  platformType: "gitlab" | "github" | "other" | string;
+  isDefaultConfig: boolean;
+  config: WorkflowConfig;
+  branches: BranchInfo[];
+  remotes: RemoteInfo[];
+  remoteBranches: RemoteBranchInfo[];
+}
+
+export interface MergePreviewResult {
+  sourceBranch: string;
+  targetBranch: string;
+  sourceRole: string;
+  targetRole: string;
+  ruleAllowed: boolean;
+  ruleReason: string | null;
+  hasConflicts: boolean;
+  conflictFiles: string[];
+  commitsToMerge: number;
+  rawMessage: string | null;
+}
+
+export interface CommitItem {
+  hash: string;
+  shortHash: string;
+  subject: string;
+  author: string;
+  timestamp: number;
+  isUniqueToBranch: boolean;
+  parents?: string[];
+}
+
+export interface HotfixTargetStatus {
+  targetBranch: string;
+  targetRole: string;
+  missingCount: number;
+  missingCommits: CommitItem[];
+}
+
+export interface HotfixSyncReport {
+  hotfixBranch: string;
+  hotfixShortName: string;
+  targets: HotfixTargetStatus[];
+}
+
+/* ================= Phase 2 新增类型 ================= */
+
+export interface MergeExecuteResult {
+  success: boolean;
+  sourceBranch: string;
+  targetBranch: string;
+  newCommitHash: string | null;
+  backupRef: string | null;
+  pushed: boolean;
+  conflictFiles: string[];
+  message: string;
+}
+
+export interface RebuildStepResult {
+  branch: string;
+  ok: boolean;
+  conflictFiles: string[];
+  message: string;
+}
+
+export interface RebuildTestResult {
+  success: boolean;
+  dryRun: boolean;
+  targetBranch: string;
+  baseBranch: string;
+  newCommitHash: string | null;
+  backupRef: string | null;
+  pushed: boolean;
+  steps: RebuildStepResult[];
+  message: string;
+}
+
+export interface HotfixTargetSyncOutcome {
+  targetBranch: string;
+  status: "synced" | "skipped" | "conflict" | "error" | string;
+  appliedCount: number;
+  conflictFiles: string[];
+  backupRef: string | null;
+  pushed: boolean;
+  message: string;
+}
+
+export interface BatchHotfixSyncResult {
+  hotfixBranch: string;
+  outcomes: HotfixTargetSyncOutcome[];
+}
+
+export interface BackupSnapshot {
+  backupRef: string;
+  targetBranch: string;
+  commitHash: string;
+  timestamp: number;
+  subject: string;
+}
+
+export interface PlatformAccount {
+  id: string;
+  name: string;
+  platformType: "gitlab" | "github" | string;
+  host: string;
+  username: string | null;
+  insecureTls: boolean;
+}
+
+export interface SaveAccountPayload {
+  id?: string | null;
+  name: string;
+  platformType: "gitlab" | "github";
+  host: string;
+  token?: string | null;
+  insecureTls: boolean;
+}
+
+export interface RemoteRepoIdentity {
+  host: string;
+  baseUrl: string;
+  projectPath: string;
+}
+
+export interface MergeRequestInfo {
+  id: number;
+  number: number;
+  title: string;
+  state: string;
+  sourceBranch: string;
+  targetBranch: string;
+  webUrl: string;
+  author: string;
+  draft: boolean;
+  pipelineStatus: string | null;
+}
+
+export interface CreateMrRequest {
+  sourceBranch: string;
+  targetBranch: string;
+  title: string;
+  description: string;
+  removeSourceBranch: boolean;
+  pushSourceFirst: boolean;
+}
+
+export interface RemoteMrSyncResult {
+  matchedAccount: PlatformAccount | null;
+  remoteIdentity: RemoteRepoIdentity | null;
+  mergeRequests: MergeRequestInfo[];
+  warning: string | null;
+}
+
+/* ================= SourceTree 工作台类型 ================= */
+
+export interface ChangedFile {
+  path: string;
+  status: "A" | "M" | "D" | "R" | string;
+  additions: number;
+  deletions: number;
+}
+
+export interface CommitDetail {
+  hash: string;
+  shortHash: string;
+  subject: string;
+  body: string;
+  author: string;
+  email: string;
+  timestamp: number;
+  parents: string[];
+  files: ChangedFile[];
+}
+
+export interface FileDiffView {
+  filePath: string;
+  diffText: string;
+  fileContent: string | null;
+  isBinary: boolean;
+  truncated: boolean;
+}
+
+export interface WorkingFileItem {
+  path: string;
+  statusCode: string;
+  staged: boolean;
+}
+
+export interface WorkingTreeStatus {
+  currentBranch: string;
+  staged: WorkingFileItem[];
+  unstaged: WorkingFileItem[];
+}
+
+/* ================= 多仓库工作区类型 ================= */
+
+export interface ScannedRepoItem {
+  repoPath: string;
+  repoName: string;
+  currentBranch: string;
+  remoteUrl: string | null;
+}
+
+export interface BatchRepoOpItem {
+  repoPath: string;
+  repoName: string;
+  ok: boolean;
+  message: string;
+}
+
+export interface RepoGroup {
+  id: string;
+  name: string;
+  repoPaths: string[];
+}
+
+/* ================= 多分支 DAG 图谱类型 ================= */
+
+export interface RefBadge {
+  name: string;
+  kind: "head" | "local" | "remote" | "tag" | string;
+  isCurrent: boolean;
+}
+
+export interface GraphCommitItem {
+  hash: string;
+  shortHash: string;
+  subject: string;
+  author: string;
+  timestamp: number;
+  parents: string[];
+  refs: RefBadge[];
+  isHeadCommit: boolean;
+}
+
+export interface CommitGraphResponse {
+  commits: GraphCommitItem[];
+  hasMore: boolean;
+}
+
+export interface PullBranchOptions {
+  remote: string;
+  remoteBranch: string;
+  rebase: boolean;
+  noCommit: boolean;
+  includeLog: boolean;
+  noFf: boolean;
+}
+
+export interface PullBranchResult {
+  message: string;
+  hasConflicts: boolean;
+  conflictFiles: string[];
+}

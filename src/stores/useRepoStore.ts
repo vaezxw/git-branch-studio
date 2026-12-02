@@ -1,0 +1,2019 @@
+import { create } from "zustand";
+import * as api from "../api/tauri";
+import {
+  buildDemoCommitDetail,
+  buildDemoCommitGraph,
+  buildDemoCommits,
+  buildDemoFileDiff,
+  DEMO_HOTFIX_REPORTS,
+  DEMO_MRS,
+  DEMO_SNAPSHOT,
+  DEMO_SNAPSHOT_SECOND,
+  DEMO_WORKING_STATUS,
+} from "../mocks/demoRepo";
+import type {
+  BackupSnapshot,
+  BatchHotfixSyncResult,
+  BatchRepoOpItem,
+  BranchInfo,
+  CommitDetail,
+  CommitItem,
+  CreateMrRequest,
+  FileDiffView,
+  GraphCommitItem,
+  HotfixSyncReport,
+  MergeExecuteResult,
+  MergePreviewResult,
+  MergeRequestInfo,
+  PlatformAccount,
+  PullBranchOptions,
+  PullBranchResult,
+  RebuildTestResult,
+  RemoteBranchInfo,
+  RemoteRepoIdentity,
+  RepoGroup,
+  RepoSnapshot,
+  SaveAccountPayload,
+  ScannedRepoItem,
+  WorkingTreeStatus,
+} from "../types/git";
+
+export type WorkspaceTab = "canvas" | "tree" | "hotfix" | "customer";
+
+export interface ToastMessage {
+  id: number;
+  type: "success" | "error" | "info";
+  text: string;
+}
+
+export interface RepoSession {
+  repoPath: string;
+  snapshot: RepoSnapshot;
+  isDemoMode: boolean;
+  activeTab: WorkspaceTab;
+  loadingRepo: boolean;
+  fetchingRemote: boolean;
+  pullingBranch: boolean;
+
+  hotfixReports: HotfixSyncReport[];
+  loadingHotfix: boolean;
+  syncingHotfix: boolean;
+  lastBatchSyncResult: BatchHotfixSyncResult | null;
+
+  selectedBranch: BranchInfo | null;
+  commits: CommitItem[];
+  loadingCommits: boolean;
+
+  graphScope: "all" | "branch";
+  graphIncludeRemotes: boolean;
+  graphSortMode: "date" | "topo";
+  graphLimit: number;
+  graphCommits: GraphCommitItem[];
+  graphHasMore: boolean;
+  loadingGraph: boolean;
+
+  selectedCommitDetail: CommitDetail | null;
+  loadingCommitDetail: boolean;
+  selectedFileDiff: FileDiffView | null;
+  loadingFileDiff: boolean;
+
+  workingStatus: WorkingTreeStatus | null;
+  loadingWorkingStatus: boolean;
+  committing: boolean;
+
+  backups: BackupSnapshot[];
+  loadingBackups: boolean;
+
+  matchedAccount: PlatformAccount | null;
+  remoteIdentity: RemoteRepoIdentity | null;
+  remoteMrs: MergeRequestInfo[];
+  loadingMrs: boolean;
+  mrWarning: string | null;
+}
+
+const RECENT_REPOS_KEY = "git-branch-studio:recent-repos";
+const OPENED_REPOS_KEY = "git-branch-studio:opened-repos";
+const ACTIVE_REPO_KEY = "git-branch-studio:active-repo";
+const MANAGED_REPOS_KEY = "git-branch-studio:managed-repos";
+const REPO_GROUPS_KEY = "git-branch-studio:repo-groups";
+
+function loadJsonArray<T>(key: string): T[] {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadStringItem(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function saveJsonItem(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // 忽略存储异常
+  }
+}
+
+function saveStringItem(key: string, value: string | null) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    // 忽略存储异常
+  }
+}
+
+export function remoteBranchToBranchInfo(rb: RemoteBranchInfo): BranchInfo {
+  return {
+    name: rb.name,
+    shortName: rb.shortName,
+    fullRef: `refs/remotes/${rb.name}`,
+    role: rb.role,
+    isProtected: false,
+    isCurrent: false,
+    hasRemote: true,
+    isRemoteOnly: true,
+    commitHash: rb.commitHash,
+    commitTime: rb.commitTime,
+    author: rb.author,
+    subject: rb.subject,
+    ahead: 0,
+    behind: 0,
+  };
+}
+
+function createEmptySession(
+  snapshot: RepoSnapshot,
+  isDemoMode = false
+): RepoSession {
+  const defaultBranch =
+    snapshot.branches.find((b) => b.isCurrent) ?? snapshot.branches[0] ?? null;
+  return {
+    repoPath: snapshot.repoPath,
+    snapshot,
+    isDemoMode,
+    activeTab: "tree",
+    loadingRepo: false,
+    fetchingRemote: false,
+    pullingBranch: false,
+    hotfixReports: [],
+    loadingHotfix: false,
+    syncingHotfix: false,
+    lastBatchSyncResult: null,
+    selectedBranch: defaultBranch,
+    commits: [],
+    loadingCommits: false,
+    graphScope: "all",
+    graphIncludeRemotes: true,
+    graphSortMode: "date",
+    graphLimit: 150,
+    graphCommits: [],
+    graphHasMore: false,
+    loadingGraph: false,
+    selectedCommitDetail: null,
+    loadingCommitDetail: false,
+    selectedFileDiff: null,
+    loadingFileDiff: false,
+    workingStatus: null,
+    loadingWorkingStatus: false,
+    committing: false,
+    backups: [],
+    loadingBackups: false,
+    matchedAccount: null,
+    remoteIdentity: null,
+    remoteMrs: [],
+    loadingMrs: false,
+    mrWarning: null,
+  };
+}
+
+/** 将激活仓库的 Session 投影到 store 顶层，保证现有单仓组件无缝响应 */
+function projectSessionToTop(session: RepoSession | null) {
+  if (!session) {
+    return {
+      snapshot: null,
+      isDemoMode: false,
+      activeTab: "tree" as WorkspaceTab,
+      loadingRepo: false,
+      fetchingRemote: false,
+      pullingBranch: false,
+      hotfixReports: [],
+      loadingHotfix: false,
+      syncingHotfix: false,
+      lastBatchSyncResult: null,
+      selectedBranch: null,
+      commits: [],
+      loadingCommits: false,
+      graphScope: "all" as const,
+      graphIncludeRemotes: true,
+      graphSortMode: "date" as const,
+      graphLimit: 150,
+      graphCommits: [] as GraphCommitItem[],
+      graphHasMore: false,
+      loadingGraph: false,
+      selectedCommitDetail: null,
+      loadingCommitDetail: false,
+      selectedFileDiff: null,
+      loadingFileDiff: false,
+      workingStatus: null,
+      loadingWorkingStatus: false,
+      committing: false,
+      backups: [],
+      loadingBackups: false,
+      matchedAccount: null,
+      remoteIdentity: null,
+      remoteMrs: [],
+      loadingMrs: false,
+      mrWarning: null,
+    };
+  }
+  return {
+    snapshot: session.snapshot,
+    isDemoMode: session.isDemoMode,
+    activeTab: session.activeTab,
+    loadingRepo: session.loadingRepo,
+    fetchingRemote: session.fetchingRemote,
+    pullingBranch: session.pullingBranch,
+    hotfixReports: session.hotfixReports,
+    loadingHotfix: session.loadingHotfix,
+    syncingHotfix: session.syncingHotfix,
+    lastBatchSyncResult: session.lastBatchSyncResult,
+    selectedBranch: session.selectedBranch,
+    commits: session.commits,
+    loadingCommits: session.loadingCommits,
+    graphScope: session.graphScope,
+    graphIncludeRemotes: session.graphIncludeRemotes,
+    graphSortMode: session.graphSortMode,
+    graphLimit: session.graphLimit,
+    graphCommits: session.graphCommits,
+    graphHasMore: session.graphHasMore,
+    loadingGraph: session.loadingGraph,
+    selectedCommitDetail: session.selectedCommitDetail,
+    loadingCommitDetail: session.loadingCommitDetail,
+    selectedFileDiff: session.selectedFileDiff,
+    loadingFileDiff: session.loadingFileDiff,
+    workingStatus: session.workingStatus,
+    loadingWorkingStatus: session.loadingWorkingStatus,
+    committing: session.committing,
+    backups: session.backups,
+    loadingBackups: session.loadingBackups,
+    matchedAccount: session.matchedAccount,
+    remoteIdentity: session.remoteIdentity,
+    remoteMrs: session.remoteMrs,
+    loadingMrs: session.loadingMrs,
+    mrWarning: session.mrWarning,
+  };
+}
+
+interface RepoState {
+  /* ---- 多仓库工作区全局状态 ---- */
+  openedRepoPaths: string[];
+  managedRepoPaths: string[];
+  activeRepoPath: string | "__overview__" | null;
+  sessions: Record<string, RepoSession>;
+  repoGroups: RepoGroup[];
+  restoredOnBoot: boolean;
+
+  scannedCandidates: ScannedRepoItem[];
+  scanningDir: boolean;
+  batchRunning: boolean;
+  batchResults: BatchRepoOpItem[];
+
+  recentRepos: string[];
+  platformModalOpen: boolean;
+  platformAccounts: PlatformAccount[];
+  toasts: ToastMessage[];
+
+  /* ---- 弹窗全局状态 ---- */
+  mergePreview: MergePreviewResult | null;
+  previewingMerge: boolean;
+  executingMerge: boolean;
+  mergeExecuteResult: MergeExecuteResult | null;
+  mergeModalOpen: boolean;
+
+  createBranchModalOpen: boolean;
+  creatingBranch: boolean;
+  pushingBranch: boolean;
+
+  pullModalOpen: boolean;
+  pullModalPresetRemote: string | null;
+  pullModalPresetBranch: string | null;
+
+  rebuildModalOpen: boolean;
+  rebuildingTest: boolean;
+  rebuildResult: RebuildTestResult | null;
+
+  backupsModalOpen: boolean;
+
+  /* ---- 当前激活仓库投影字段（兼容所有单仓组件） ---- */
+  snapshot: RepoSnapshot | null;
+  isDemoMode: boolean;
+  activeTab: WorkspaceTab;
+  loadingRepo: boolean;
+  fetchingRemote: boolean;
+  pullingBranch: boolean;
+
+  hotfixReports: HotfixSyncReport[];
+  loadingHotfix: boolean;
+  syncingHotfix: boolean;
+  lastBatchSyncResult: BatchHotfixSyncResult | null;
+
+  selectedBranch: BranchInfo | null;
+  commits: CommitItem[];
+  loadingCommits: boolean;
+
+  graphScope: "all" | "branch";
+  graphIncludeRemotes: boolean;
+  graphSortMode: "date" | "topo";
+  graphLimit: number;
+  graphCommits: GraphCommitItem[];
+  graphHasMore: boolean;
+  loadingGraph: boolean;
+
+  selectedCommitDetail: CommitDetail | null;
+  loadingCommitDetail: boolean;
+  selectedFileDiff: FileDiffView | null;
+  loadingFileDiff: boolean;
+
+  workingStatus: WorkingTreeStatus | null;
+  loadingWorkingStatus: boolean;
+  committing: boolean;
+
+  backups: BackupSnapshot[];
+  loadingBackups: boolean;
+
+  matchedAccount: PlatformAccount | null;
+  remoteIdentity: RemoteRepoIdentity | null;
+  remoteMrs: MergeRequestInfo[];
+  loadingMrs: boolean;
+  mrWarning: string | null;
+
+  /* ---- 多仓生命周期与工作区动作 ---- */
+  restoreWorkspace: () => Promise<void>;
+  openHome: () => void;
+  openOverview: () => void;
+  switchRepoTab: (repoPath: string) => void;
+  closeRepoTab: (repoPath: string) => Promise<void>;
+  scanDirectoryForRepos: () => Promise<ScannedRepoItem[]>;
+  clearScannedCandidates: () => void;
+  addReposToWorkspace: (paths: string[], groupId?: string) => Promise<void>;
+  removeManagedRepo: (repoPath: string) => Promise<void>;
+  createRepoGroup: (name: string) => string;
+  renameRepoGroup: (groupId: string, name: string) => void;
+  deleteRepoGroup: (groupId: string) => void;
+  toggleRepoInGroup: (groupId: string, repoPath: string) => void;
+  batchFetchRepos: (repoPaths: string[]) => Promise<void>;
+  batchCreateBranchInRepos: (
+    repoPaths: string[],
+    branchName: string,
+    baseOverride: string | null,
+    checkout: boolean,
+    pushToRemote: boolean
+  ) => Promise<BatchRepoOpItem[]>;
+  clearBatchResults: () => void;
+
+  setActiveTab: (tab: WorkspaceTab) => void;
+  pushToast: (type: ToastMessage["type"], text: string) => void;
+  dismissToast: (id: number) => void;
+
+  loadDemoRepo: () => void;
+  pickAndOpenRepo: () => Promise<void>;
+  openRepo: (
+    repoPath: string,
+    preserveSelection?: boolean,
+    activate?: boolean
+  ) => Promise<void>;
+  refreshRepo: (targetRepoPath?: string) => Promise<void>;
+  fetchAllRemote: (
+    targetRepoPath?: string,
+    remoteName?: string
+  ) => Promise<void>;
+  generateWorkflowConfig: () => Promise<void>;
+
+  selectBranch: (branch: BranchInfo | null) => Promise<void>;
+  loadCommitGraph: (opts?: {
+    repoPath?: string;
+    scope?: "all" | "branch";
+    includeRemotes?: boolean;
+    sortMode?: "date" | "topo";
+    limit?: number;
+    branchOverride?: string | null;
+  }) => Promise<void>;
+  loadCommitDetail: (commitHash: string) => Promise<void>;
+  loadCommitFileDiff: (commitHash: string, filePath: string) => Promise<void>;
+  clearCommitDetail: () => void;
+
+  loadWorkingStatus: (targetRepoPath?: string) => Promise<void>;
+  loadWorkingFileDiff: (filePath: string, staged: boolean) => Promise<void>;
+  stageFilesAction: (paths: string[], stageAll: boolean) => Promise<void>;
+  unstageFilesAction: (paths: string[], unstageAll: boolean) => Promise<void>;
+  discardFilesAction: (
+    trackedPaths: string[],
+    untrackedPaths: string[]
+  ) => Promise<void>;
+  commitChangesAction: (
+    message: string,
+    amend: boolean,
+    pushAfter: boolean
+  ) => Promise<boolean>;
+
+  checkoutBranchAction: (branchName: string) => Promise<void>;
+  openPullModal: (opts?: { remote?: string; branch?: string }) => void;
+  closePullModal: () => void;
+  pullBranchAction: (
+    options: PullBranchOptions
+  ) => Promise<PullBranchResult | null>;
+  revertCommitAction: (commitHash: string) => Promise<void>;
+  resetBranchAction: (
+    commitHash: string,
+    mode: "soft" | "mixed" | "hard"
+  ) => Promise<void>;
+  deleteBranchAction: (
+    branchName: string,
+    force: boolean,
+    deleteRemote: boolean
+  ) => Promise<void>;
+
+  triggerMergePreview: (
+    sourceBranch: string,
+    targetBranch: string
+  ) => Promise<void>;
+  executeLocalMerge: (noFf: boolean, pushAfter: boolean) => Promise<void>;
+  submitCreateMr: (req: CreateMrRequest) => Promise<MergeRequestInfo | null>;
+  closeMergeModal: () => void;
+
+  openCreateBranchModal: () => void;
+  closeCreateBranchModal: () => void;
+  submitCreateBranch: (
+    branchName: string,
+    baseBranch: string,
+    checkout: boolean,
+    pushToRemote: boolean
+  ) => Promise<boolean>;
+  pushBranch: (branchName: string) => Promise<void>;
+
+  openRebuildModal: () => void;
+  closeRebuildModal: () => void;
+  runRebuildTest: (
+    targetBranch: string,
+    baseBranch: string,
+    featureBranches: string[],
+    dryRun: boolean,
+    pushForce: boolean
+  ) => Promise<RebuildTestResult | null>;
+
+  runBatchHotfixSync: (
+    hotfixBranch: string,
+    targetBranches: string[],
+    pushAfter: boolean
+  ) => Promise<BatchHotfixSyncResult | null>;
+
+  openBackupsModal: () => Promise<void>;
+  closeBackupsModal: () => void;
+  rollbackToSnapshot: (backupRef: string, targetBranch: string) => Promise<void>;
+
+  openPlatformModal: () => Promise<void>;
+  closePlatformModal: () => void;
+  loadAccountsAndMrs: (repoPath?: string) => Promise<void>;
+  saveAccount: (payload: SaveAccountPayload) => Promise<boolean>;
+  removeAccount: (accountId: string) => Promise<void>;
+}
+
+const initialRecent = loadJsonArray<string>(RECENT_REPOS_KEY);
+const initialOpened = loadJsonArray<string>(OPENED_REPOS_KEY);
+const initialManaged = Array.from(
+  new Set([
+    ...loadJsonArray<string>(MANAGED_REPOS_KEY),
+    ...initialOpened,
+    ...initialRecent,
+  ])
+);
+const initialGroups = loadJsonArray<RepoGroup>(REPO_GROUPS_KEY);
+
+export const useRepoStore = create<RepoState>((set, get) => {
+  const patchSession = (
+    repoPath: string,
+    updater: (prev: RepoSession) => RepoSession
+  ) => {
+    set((state) => {
+      const existing = state.sessions[repoPath];
+      if (!existing) return state;
+      const updated = updater(existing);
+      const nextSessions = { ...state.sessions, [repoPath]: updated };
+      if (state.activeRepoPath === repoPath) {
+        return {
+          sessions: nextSessions,
+          ...projectSessionToTop(updated),
+        };
+      }
+      return { sessions: nextSessions };
+    });
+  };
+
+  return {
+    openedRepoPaths: initialOpened,
+    managedRepoPaths: initialManaged,
+    activeRepoPath: loadStringItem(ACTIVE_REPO_KEY),
+    sessions: {},
+    repoGroups: initialGroups,
+    restoredOnBoot: false,
+
+    scannedCandidates: [],
+    scanningDir: false,
+    batchRunning: false,
+    batchResults: [],
+
+    recentRepos: initialRecent,
+    platformModalOpen: false,
+    platformAccounts: [],
+    toasts: [],
+
+    mergePreview: null,
+    previewingMerge: false,
+    executingMerge: false,
+    mergeExecuteResult: null,
+    mergeModalOpen: false,
+
+    createBranchModalOpen: false,
+    creatingBranch: false,
+    pushingBranch: false,
+
+    pullModalOpen: false,
+    pullModalPresetRemote: null,
+    pullModalPresetBranch: null,
+
+    rebuildModalOpen: false,
+    rebuildingTest: false,
+    rebuildResult: null,
+
+    backupsModalOpen: false,
+
+    ...projectSessionToTop(null),
+
+    restoreWorkspace: async () => {
+      if (get().restoredOnBoot) return;
+      set({ restoredOnBoot: true });
+
+      if (!api.isTauriRuntime()) return;
+      const savedOpened = get().openedRepoPaths;
+      const savedActive = get().activeRepoPath;
+
+      if (savedOpened.length === 0) {
+        if (savedActive === "__overview__") {
+          set({ activeRepoPath: "__overview__" });
+        }
+        return;
+      }
+
+      // 优先加载当前激活标签页（若上次主动停在首页或总览，则保持在首页/总览同时在后台恢复标签）
+      const stayInHomeOrOverview =
+        savedActive === null || savedActive === "__overview__";
+      const firstTarget =
+        savedActive && savedActive !== "__overview__" && savedOpened.includes(savedActive)
+          ? savedActive
+          : savedOpened[0];
+
+      await get().openRepo(firstTarget, false, !stayInHomeOrOverview);
+
+      for (const path of savedOpened) {
+        if (path !== firstTarget) {
+          void get().openRepo(path, false, false);
+        }
+      }
+    },
+
+    openHome: () => {
+      saveStringItem(ACTIVE_REPO_KEY, null);
+      set({
+        activeRepoPath: null,
+        ...projectSessionToTop(null),
+      });
+    },
+
+    openOverview: () => {
+      saveStringItem(ACTIVE_REPO_KEY, "__overview__");
+      set({
+        activeRepoPath: "__overview__",
+        ...projectSessionToTop(null),
+      });
+    },
+
+    switchRepoTab: (repoPath) => {
+      const existing = get().sessions[repoPath];
+      saveStringItem(ACTIVE_REPO_KEY, repoPath);
+
+      if (existing) {
+        set({
+          activeRepoPath: repoPath,
+          ...projectSessionToTop(existing),
+        });
+        if (existing.selectedBranch && existing.commits.length === 0) {
+          void get().selectBranch(existing.selectedBranch);
+        }
+        if (existing.graphCommits.length === 0 && !existing.isDemoMode) {
+          void get().loadCommitGraph({ repoPath });
+        }
+        if (!existing.workingStatus && !existing.isDemoMode) {
+          void get().loadWorkingStatus(repoPath);
+        }
+      } else {
+        set({ activeRepoPath: repoPath });
+        void get().openRepo(repoPath, false, true);
+      }
+    },
+
+    closeRepoTab: async (repoPath) => {
+      const state = get();
+      const nextOpened = state.openedRepoPaths.filter((p) => p !== repoPath);
+      const nextSessions = { ...state.sessions };
+      delete nextSessions[repoPath];
+
+      saveJsonItem(OPENED_REPOS_KEY, nextOpened);
+
+      if (api.isTauriRuntime() && !repoPath.startsWith("demo://")) {
+        try {
+          await api.unwatchRepository(repoPath);
+        } catch {
+          // 忽略释放监听异常
+        }
+      }
+
+      if (state.activeRepoPath === repoPath) {
+        const idx = state.openedRepoPaths.indexOf(repoPath);
+        const fallback =
+          nextOpened[idx] ?? nextOpened[idx - 1] ?? (state.managedRepoPaths.length > 0 ? "__overview__" : null);
+
+        saveStringItem(ACTIVE_REPO_KEY, fallback);
+        if (fallback && fallback !== "__overview__") {
+          const targetSession = nextSessions[fallback] ?? null;
+          set({
+            openedRepoPaths: nextOpened,
+            sessions: nextSessions,
+            activeRepoPath: fallback,
+            ...projectSessionToTop(targetSession),
+          });
+        } else {
+          set({
+            openedRepoPaths: nextOpened,
+            sessions: nextSessions,
+            activeRepoPath: fallback,
+            ...projectSessionToTop(null),
+          });
+        }
+      } else {
+        set({
+          openedRepoPaths: nextOpened,
+          sessions: nextSessions,
+        });
+      }
+    },
+
+    scanDirectoryForRepos: async () => {
+      try {
+        const dir = await api.pickDirectoryFolder("选择要批量扫描 Git 仓库的父级目录");
+        if (!dir) return [];
+        set({ scanningDir: true, scannedCandidates: [] });
+        const list = await api.scanGitRepositories(dir, 2);
+        set({ scannedCandidates: list, scanningDir: false });
+        if (list.length === 0) {
+          get().pushToast("info", "所选目录下未发现 Git 仓库");
+        }
+        return list;
+      } catch (err) {
+        set({ scanningDir: false });
+        get().pushToast("error", `扫描目录失败: ${String(err)}`);
+        return [];
+      }
+    },
+
+    clearScannedCandidates: () => set({ scannedCandidates: [] }),
+
+    addReposToWorkspace: async (paths, groupId) => {
+      if (paths.length === 0) return;
+      const state = get();
+      const nextManaged = Array.from(new Set([...state.managedRepoPaths, ...paths]));
+      saveJsonItem(MANAGED_REPOS_KEY, nextManaged);
+
+      let nextGroups = state.repoGroups;
+      if (groupId) {
+        nextGroups = state.repoGroups.map((g) =>
+          g.id === groupId
+            ? { ...g, repoPaths: Array.from(new Set([...g.repoPaths, ...paths])) }
+            : g
+        );
+        saveJsonItem(REPO_GROUPS_KEY, nextGroups);
+      }
+
+      set({ managedRepoPaths: nextManaged, repoGroups: nextGroups });
+
+      // 后台预加载这些仓库状态以便在总览表展示
+      for (const p of paths) {
+        if (!get().sessions[p]) {
+          void get().openRepo(p, false, false);
+        }
+      }
+      get().pushToast("success", `已纳管 ${paths.length} 个仓库到工作区`);
+    },
+
+    removeManagedRepo: async (repoPath) => {
+      const state = get();
+      const nextManaged = state.managedRepoPaths.filter((p) => p !== repoPath);
+      const nextGroups = state.repoGroups.map((g) => ({
+        ...g,
+        repoPaths: g.repoPaths.filter((p) => p !== repoPath),
+      }));
+      saveJsonItem(MANAGED_REPOS_KEY, nextManaged);
+      saveJsonItem(REPO_GROUPS_KEY, nextGroups);
+      set({ managedRepoPaths: nextManaged, repoGroups: nextGroups });
+
+      if (state.openedRepoPaths.includes(repoPath)) {
+        await get().closeRepoTab(repoPath);
+      }
+    },
+
+    createRepoGroup: (name) => {
+      const trimmed = name.trim();
+      const id = `grp-${Date.now()}`;
+      if (!trimmed) return id;
+      const next = [...get().repoGroups, { id, name: trimmed, repoPaths: [] }];
+      saveJsonItem(REPO_GROUPS_KEY, next);
+      set({ repoGroups: next });
+      return id;
+    },
+
+    renameRepoGroup: (groupId, name) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      const next = get().repoGroups.map((g) =>
+        g.id === groupId ? { ...g, name: trimmed } : g
+      );
+      saveJsonItem(REPO_GROUPS_KEY, next);
+      set({ repoGroups: next });
+    },
+
+    deleteRepoGroup: (groupId) => {
+      const next = get().repoGroups.filter((g) => g.id !== groupId);
+      saveJsonItem(REPO_GROUPS_KEY, next);
+      set({ repoGroups: next });
+    },
+
+    toggleRepoInGroup: (groupId, repoPath) => {
+      const next = get().repoGroups.map((g) => {
+        if (g.id !== groupId) return g;
+        const exists = g.repoPaths.includes(repoPath);
+        return {
+          ...g,
+          repoPaths: exists
+            ? g.repoPaths.filter((p) => p !== repoPath)
+            : [...g.repoPaths, repoPath],
+        };
+      });
+      saveJsonItem(REPO_GROUPS_KEY, next);
+      set({ repoGroups: next });
+    },
+
+    batchFetchRepos: async (repoPaths) => {
+      if (repoPaths.length === 0) return;
+      if (get().isDemoMode || repoPaths.every((p) => p.startsWith("demo://"))) {
+        get().pushToast("info", "演示仓库仅作界面展示，请在桌面端对真实仓库执行批量 Fetch");
+        return;
+      }
+      set({ batchRunning: true, batchResults: [] });
+      try {
+        const res = await api.batchFetchRepositories(repoPaths);
+        set({ batchRunning: false, batchResults: res });
+        const okCount = res.filter((r) => r.ok).length;
+        get().pushToast(
+          okCount === res.length ? "success" : "info",
+          `批量 Fetch 完成：${okCount}/${res.length} 个仓库同步成功`
+        );
+        for (const r of res) {
+          if (r.ok) void get().openRepo(r.repoPath, true, false);
+        }
+      } catch (err) {
+        set({ batchRunning: false });
+        get().pushToast("error", `批量 Fetch 失败: ${String(err)}`);
+      }
+    },
+
+    batchCreateBranchInRepos: async (
+      repoPaths,
+      branchName,
+      baseOverride,
+      checkout,
+      pushToRemote
+    ) => {
+      if (repoPaths.length === 0) return [];
+      if (repoPaths.some((p) => p.startsWith("demo://"))) {
+        get().pushToast("info", "演示仓库不支持真实批量建分支");
+        return [];
+      }
+      set({ batchRunning: true, batchResults: [] });
+      try {
+        const res = await api.batchCreateBranch(
+          repoPaths,
+          branchName,
+          baseOverride,
+          checkout,
+          pushToRemote
+        );
+        set({ batchRunning: false, batchResults: res });
+        const okCount = res.filter((r) => r.ok).length;
+        get().pushToast(
+          okCount === res.length ? "success" : "info",
+          `联动创建分支完成：${okCount}/${res.length} 个仓库成功`
+        );
+        for (const r of res) {
+          if (r.ok) void get().openRepo(r.repoPath, true, false);
+        }
+        return res;
+      } catch (err) {
+        set({ batchRunning: false });
+        get().pushToast("error", `联动建分支失败: ${String(err)}`);
+        return [];
+      }
+    },
+
+    clearBatchResults: () => set({ batchResults: [] }),
+
+    setActiveTab: (tab) => {
+      const activePath = get().activeRepoPath;
+      if (!activePath || activePath === "__overview__") {
+        set({ activeTab: tab });
+        return;
+      }
+      patchSession(activePath, (s) => ({ ...s, activeTab: tab }));
+      const session = get().sessions[activePath];
+      if (tab === "tree" && session) {
+        if (!session.selectedBranch) {
+          const current =
+            session.snapshot.branches.find((b) => b.isCurrent) ??
+            session.snapshot.branches[0] ??
+            null;
+          if (current) void get().selectBranch(current);
+        }
+        void get().loadWorkingStatus(activePath);
+      }
+    },
+
+    pushToast: (type, text) => {
+      const id = Date.now() + Math.floor(Math.random() * 1000);
+      set((s) => ({ toasts: [...s.toasts, { id, type, text }] }));
+      setTimeout(() => {
+        set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+      }, 4500);
+    },
+
+    dismissToast: (id) =>
+      set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+
+    loadDemoRepo: () => {
+      const s1 = createEmptySession(DEMO_SNAPSHOT, true);
+      s1.hotfixReports = DEMO_HOTFIX_REPORTS;
+      s1.remoteMrs = DEMO_MRS;
+      s1.workingStatus = DEMO_WORKING_STATUS;
+      const g1 = buildDemoCommitGraph(true);
+      s1.graphCommits = g1.commits;
+      s1.graphHasMore = g1.hasMore;
+      if (s1.selectedBranch) {
+        s1.commits = buildDemoCommits(s1.selectedBranch.shortName);
+      }
+      s1.backups = [
+        {
+          backupRef: "refs/gbs-backup/test/1733115000",
+          targetBranch: "test",
+          commitHash: "e02a11c",
+          timestamp: Math.floor(Date.now() / 1000) - 3600,
+          subject: "Merge 'feat/ERP-190' into rebuilt 'test'",
+        },
+      ];
+
+      const s2 = createEmptySession(DEMO_SNAPSHOT_SECOND, true);
+      const g2 = buildDemoCommitGraph(true);
+      s2.graphCommits = g2.commits;
+      s2.graphHasMore = g2.hasMore;
+      if (s2.selectedBranch) {
+        s2.commits = buildDemoCommits(s2.selectedBranch.shortName);
+      }
+
+      const paths = [DEMO_SNAPSHOT.repoPath, DEMO_SNAPSHOT_SECOND.repoPath];
+      set({
+        openedRepoPaths: paths,
+        managedRepoPaths: paths,
+        activeRepoPath: DEMO_SNAPSHOT.repoPath,
+        repoGroups: [
+          {
+            id: "demo-grp-1",
+            name: "核心业务线（前后端演示组）",
+            repoPaths: paths,
+          },
+        ],
+        sessions: {
+          [DEMO_SNAPSHOT.repoPath]: s1,
+          [DEMO_SNAPSHOT_SECOND.repoPath]: s2,
+        },
+        ...projectSessionToTop(s1),
+      });
+      get().pushToast("info", "已加载多仓库演示工作区（共 2 个模拟仓库，可切顶部标签体验）");
+    },
+
+    pickAndOpenRepo: async () => {
+      try {
+        const selected = await api.pickGitRepositoryFolder();
+        if (selected) {
+          await get().openRepo(selected, false, true);
+        }
+      } catch (err) {
+        get().pushToast("error", `打开目录选择框失败: ${String(err)}`);
+      }
+    },
+
+    openRepo: async (repoPath, preserveSelection = false, activate = true) => {
+      const prevSession = get().sessions[repoPath];
+      const prevBranchName = preserveSelection
+        ? prevSession?.selectedBranch?.name
+        : undefined;
+
+      if (activate && prevSession) {
+        patchSession(repoPath, (s) => ({ ...s, loadingRepo: true }));
+      } else if (activate) {
+        set({ loadingRepo: true });
+      }
+
+      try {
+        const snapshot = await api.openRepository(repoPath);
+        const realPath = snapshot.repoPath;
+
+        const state = get();
+        const updatedRecent = [
+          realPath,
+          ...state.recentRepos.filter((p) => p !== realPath),
+        ].slice(0, 8);
+        saveJsonItem(RECENT_REPOS_KEY, updatedRecent);
+
+        const nextManaged = Array.from(
+          new Set([...state.managedRepoPaths, realPath])
+        );
+        saveJsonItem(MANAGED_REPOS_KEY, nextManaged);
+
+        const shouldAddTab = activate || state.openedRepoPaths.includes(realPath);
+        const nextOpened = shouldAddTab
+          ? Array.from(new Set([...state.openedRepoPaths, realPath]))
+          : state.openedRepoPaths;
+        saveJsonItem(OPENED_REPOS_KEY, nextOpened);
+
+        const baseSession =
+          state.sessions[realPath] ?? createEmptySession(snapshot, false);
+
+        const matchedRemote = prevBranchName
+          ? snapshot.remoteBranches.find((r) => r.name === prevBranchName)
+          : undefined;
+
+        const nextBranch = prevBranchName
+          ? snapshot.branches.find((b) => b.name === prevBranchName) ??
+            (matchedRemote ? remoteBranchToBranchInfo(matchedRemote) : undefined) ??
+            snapshot.branches.find((b) => b.isCurrent) ??
+            null
+          : baseSession.selectedBranch
+          ? snapshot.branches.find((b) => b.name === baseSession.selectedBranch?.name) ??
+            snapshot.branches.find((b) => b.isCurrent) ??
+            snapshot.branches[0] ??
+            null
+          : snapshot.branches.find((b) => b.isCurrent) ??
+            snapshot.branches[0] ??
+            null;
+
+        const nextSession: RepoSession = {
+          ...baseSession,
+          repoPath: realPath,
+          snapshot,
+          isDemoMode: false,
+          loadingRepo: false,
+          loadingHotfix: true,
+          selectedBranch: nextBranch,
+        };
+
+        const nextActive = activate ? realPath : state.activeRepoPath;
+        if (activate) {
+          saveStringItem(ACTIVE_REPO_KEY, realPath);
+        }
+
+        set((cur) => ({
+          recentRepos: updatedRecent,
+          managedRepoPaths: nextManaged,
+          openedRepoPaths: nextOpened,
+          activeRepoPath: nextActive,
+          sessions: { ...cur.sessions, [realPath]: nextSession },
+          ...(nextActive === realPath ? projectSessionToTop(nextSession) : {}),
+        }));
+
+        if (nextActive === realPath || preserveSelection) {
+          void get().loadCommitGraph({ repoPath: realPath });
+        }
+
+        if (nextBranch && (nextActive === realPath || preserveSelection)) {
+          void (async () => {
+            try {
+              const commits = await api.getBranchCommits(
+                realPath,
+                nextBranch.name,
+                snapshot.baseBranch,
+                80
+              );
+              patchSession(realPath, (s) => ({
+                ...s,
+                commits,
+                loadingCommits: false,
+              }));
+              if (commits.length > 0 && !preserveSelection) {
+                const firstHash = commits[0].hash;
+                try {
+                  const detail = await api.getCommitDetail(realPath, firstHash);
+                  patchSession(realPath, (s) => ({
+                    ...s,
+                    selectedCommitDetail: detail,
+                  }));
+                  if (detail.files.length > 0) {
+                    const diff = await api.getCommitFileDiff(
+                      realPath,
+                      detail.hash,
+                      detail.files[0].path
+                    );
+                    patchSession(realPath, (s) => ({
+                      ...s,
+                      selectedFileDiff: diff,
+                    }));
+                  }
+                } catch {
+                  // 忽略首次详情读取失败
+                }
+              }
+            } catch {
+              patchSession(realPath, (s) => ({ ...s, loadingCommits: false }));
+            }
+          })();
+        }
+
+        void get().loadWorkingStatus(realPath);
+
+        void (async () => {
+          try {
+            const reports = await api.scanHotfixSync(realPath);
+            patchSession(realPath, (s) => ({
+              ...s,
+              hotfixReports: reports,
+              loadingHotfix: false,
+            }));
+          } catch {
+            patchSession(realPath, (s) => ({
+              ...s,
+              hotfixReports: [],
+              loadingHotfix: false,
+            }));
+          }
+        })();
+
+        void (async () => {
+          try {
+            const backups = await api.listBackups(realPath);
+            patchSession(realPath, (s) => ({ ...s, backups }));
+          } catch {
+            patchSession(realPath, (s) => ({ ...s, backups: [] }));
+          }
+        })();
+
+        void get().loadAccountsAndMrs(realPath);
+      } catch (err) {
+        if (activate) {
+          set({ loadingRepo: false });
+        }
+        get().pushToast("error", String(err));
+      }
+    },
+
+    refreshRepo: async (targetRepoPath) => {
+      const path = targetRepoPath ?? get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) return;
+      await get().openRepo(path, true, get().activeRepoPath === path);
+    },
+
+    fetchAllRemote: async (targetRepoPath, remoteName) => {
+      const path = targetRepoPath ?? get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) return;
+
+      patchSession(path, (s) => ({ ...s, fetchingRemote: true }));
+      try {
+        await api.fetchRemote(path, remoteName);
+        get().pushToast(
+          "success",
+          remoteName
+            ? `${session.snapshot.repoName} 已刷新远端 ${remoteName}`
+            : `${session.snapshot.repoName} 已完成 Fetch 同步`
+        );
+        await get().openRepo(path, true, get().activeRepoPath === path);
+      } catch (err) {
+        get().pushToast("error", `Fetch 失败: ${String(err)}`);
+      } finally {
+        patchSession(path, (s) => ({ ...s, fetchingRemote: false }));
+      }
+    },
+
+    generateWorkflowConfig: async () => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) return;
+      try {
+        const filePath = await api.initWorkflowConfig(path);
+        get().pushToast("success", `已生成规范配置: ${filePath}`);
+        await get().openRepo(path, true, true);
+      } catch (err) {
+        get().pushToast("error", `生成配置文件失败: ${String(err)}`);
+      }
+    },
+
+    selectBranch: async (branch) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session) return;
+
+      if (!branch) {
+        patchSession(path, (s) => ({
+          ...s,
+          selectedBranch: null,
+          commits: [],
+          loadingCommits: false,
+          selectedCommitDetail: null,
+          selectedFileDiff: null,
+        }));
+        return;
+      }
+
+      if (session.isDemoMode) {
+        const demoCommits = buildDemoCommits(branch.shortName);
+        patchSession(path, (s) => ({
+          ...s,
+          selectedBranch: branch,
+          commits: demoCommits,
+          loadingCommits: false,
+        }));
+        if (session.activeTab === "tree") {
+          if (session.graphScope === "branch") {
+            void get().loadCommitGraph({
+              repoPath: path,
+              branchOverride: branch.name,
+            });
+          } else {
+            const targetInGraph = session.graphCommits.find((gc) =>
+              gc.refs.some(
+                (r) => r.name === branch.name || r.name === branch.shortName
+              )
+            );
+            const targetHash = targetInGraph?.hash ?? demoCommits[0]?.hash;
+            if (targetHash) void get().loadCommitDetail(targetHash);
+          }
+        }
+        return;
+      }
+
+      patchSession(path, (s) => ({
+        ...s,
+        selectedBranch: branch,
+        loadingCommits: true,
+        commits: [],
+      }));
+
+      // 如果图谱当前处于单分支模式，则同步刷新图谱；若处于全分支模式，尝试定位到该分支顶端提交
+      if (session.activeTab === "tree" && session.graphScope === "branch") {
+        void get().loadCommitGraph({
+          repoPath: path,
+          branchOverride: branch.name,
+        });
+      }
+
+      try {
+        const commits = await api.getBranchCommits(
+          path,
+          branch.name,
+          session.snapshot.baseBranch,
+          80
+        );
+        patchSession(path, (s) => ({
+          ...s,
+          commits,
+          loadingCommits: false,
+        }));
+        const latestSession = get().sessions[path];
+        if (
+          commits.length > 0 &&
+          latestSession?.activeTab === "tree" &&
+          latestSession.selectedCommitDetail?.hash !== commits[0].hash
+        ) {
+          void get().loadCommitDetail(commits[0].hash);
+        }
+      } catch (err) {
+        patchSession(path, (s) => ({ ...s, loadingCommits: false }));
+        get().pushToast("error", `读取提交记录失败: ${String(err)}`);
+      }
+    },
+
+    loadCommitGraph: async (opts) => {
+      const path = opts?.repoPath ?? get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session) return;
+
+      const scope = opts?.scope ?? session.graphScope;
+      const includeRemotes =
+        opts?.includeRemotes ?? session.graphIncludeRemotes;
+      const sortMode = opts?.sortMode ?? session.graphSortMode;
+      const limit = opts?.limit ?? session.graphLimit;
+      const branchFilter =
+        scope === "branch"
+          ? opts?.branchOverride ??
+            session.selectedBranch?.name ??
+            session.snapshot.currentBranch
+          : null;
+
+      if (session.isDemoMode) {
+        const res = buildDemoCommitGraph(includeRemotes, branchFilter);
+        patchSession(path, (s) => ({
+          ...s,
+          graphScope: scope,
+          graphIncludeRemotes: includeRemotes,
+          graphSortMode: sortMode,
+          graphLimit: limit,
+          graphCommits: res.commits,
+          graphHasMore: res.hasMore,
+          loadingGraph: false,
+        }));
+        if (res.commits.length > 0 && !session.selectedCommitDetail) {
+          void get().loadCommitDetail(res.commits[0].hash);
+        }
+        return;
+      }
+
+      patchSession(path, (s) => ({
+        ...s,
+        graphScope: scope,
+        graphIncludeRemotes: includeRemotes,
+        graphSortMode: sortMode,
+        graphLimit: limit,
+        loadingGraph: true,
+      }));
+
+      try {
+        const res = await api.getCommitGraph(
+          path,
+          branchFilter,
+          includeRemotes,
+          sortMode,
+          limit
+        );
+        patchSession(path, (s) => ({
+          ...s,
+          graphCommits: res.commits,
+          graphHasMore: res.hasMore,
+          loadingGraph: false,
+        }));
+        const latest = get().sessions[path];
+        if (
+          res.commits.length > 0 &&
+          latest &&
+          !latest.selectedCommitDetail &&
+          get().activeRepoPath === path
+        ) {
+          void get().loadCommitDetail(res.commits[0].hash);
+        }
+      } catch (err) {
+        patchSession(path, (s) => ({ ...s, loadingGraph: false }));
+        get().pushToast("error", `加载提交图谱失败: ${String(err)}`);
+      }
+    },
+
+    loadCommitDetail: async (commitHash) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session) return;
+
+      if (session.isDemoMode) {
+        const detail = buildDemoCommitDetail(commitHash);
+        patchSession(path, (s) => ({
+          ...s,
+          selectedCommitDetail: detail,
+          loadingCommitDetail: false,
+          selectedFileDiff:
+            detail.files.length > 0
+              ? buildDemoFileDiff(detail.files[0].path)
+              : null,
+        }));
+        return;
+      }
+
+      patchSession(path, (s) => ({
+        ...s,
+        loadingCommitDetail: true,
+        selectedCommitDetail: null,
+        selectedFileDiff: null,
+      }));
+      try {
+        const detail = await api.getCommitDetail(path, commitHash);
+        patchSession(path, (s) => ({
+          ...s,
+          selectedCommitDetail: detail,
+          loadingCommitDetail: false,
+        }));
+        if (detail.files.length > 0 && get().activeRepoPath === path) {
+          void get().loadCommitFileDiff(detail.hash, detail.files[0].path);
+        }
+      } catch (err) {
+        patchSession(path, (s) => ({ ...s, loadingCommitDetail: false }));
+        get().pushToast("error", `读取提交明细失败: ${String(err)}`);
+      }
+    },
+
+    loadCommitFileDiff: async (commitHash, filePath) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session) return;
+
+      if (session.isDemoMode) {
+        patchSession(path, (s) => ({
+          ...s,
+          selectedFileDiff: buildDemoFileDiff(filePath),
+          loadingFileDiff: false,
+        }));
+        return;
+      }
+
+      patchSession(path, (s) => ({ ...s, loadingFileDiff: true }));
+      try {
+        const diff = await api.getCommitFileDiff(path, commitHash, filePath);
+        patchSession(path, (s) => ({
+          ...s,
+          selectedFileDiff: diff,
+          loadingFileDiff: false,
+        }));
+      } catch (err) {
+        patchSession(path, (s) => ({ ...s, loadingFileDiff: false }));
+        get().pushToast("error", `读取文件差异失败: ${String(err)}`);
+      }
+    },
+
+    clearCommitDetail: () => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      patchSession(path, (s) => ({
+        ...s,
+        selectedCommitDetail: null,
+        selectedFileDiff: null,
+      }));
+    },
+
+    loadWorkingStatus: async (targetRepoPath) => {
+      const path = targetRepoPath ?? get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session) return;
+
+      if (session.isDemoMode) {
+        patchSession(path, (s) => ({
+          ...s,
+          workingStatus: DEMO_WORKING_STATUS,
+          loadingWorkingStatus: false,
+        }));
+        return;
+      }
+
+      patchSession(path, (s) => ({ ...s, loadingWorkingStatus: true }));
+      try {
+        const status = await api.getWorkingTreeStatus(path);
+        patchSession(path, (s) => ({
+          ...s,
+          workingStatus: status,
+          loadingWorkingStatus: false,
+        }));
+      } catch {
+        patchSession(path, (s) => ({ ...s, loadingWorkingStatus: false }));
+      }
+    },
+
+    loadWorkingFileDiff: async (filePath, staged) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session) return;
+
+      if (session.isDemoMode) {
+        patchSession(path, (s) => ({
+          ...s,
+          selectedFileDiff: buildDemoFileDiff(filePath),
+          loadingFileDiff: false,
+        }));
+        return;
+      }
+
+      patchSession(path, (s) => ({ ...s, loadingFileDiff: true }));
+      try {
+        const diff = await api.getWorkingFileDiff(path, filePath, staged);
+        patchSession(path, (s) => ({
+          ...s,
+          selectedFileDiff: diff,
+          loadingFileDiff: false,
+        }));
+      } catch (err) {
+        patchSession(path, (s) => ({ ...s, loadingFileDiff: false }));
+        get().pushToast("error", `读取工作区文件差异失败: ${String(err)}`);
+      }
+    },
+
+    stageFilesAction: async (paths, stageAll) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下仅展示暂存操作界面");
+        return;
+      }
+      try {
+        await api.stageFiles(path, paths, stageAll);
+        await get().loadWorkingStatus(path);
+      } catch (err) {
+        get().pushToast("error", `暂存文件失败: ${String(err)}`);
+      }
+    },
+
+    unstageFilesAction: async (paths, unstageAll) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下仅展示取消暂存操作界面");
+        return;
+      }
+      try {
+        await api.unstageFiles(path, paths, unstageAll);
+        await get().loadWorkingStatus(path);
+      } catch (err) {
+        get().pushToast("error", `取消暂存失败: ${String(err)}`);
+      }
+    },
+
+    discardFilesAction: async (trackedPaths, untrackedPaths) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下不支持丢弃真实修改");
+        return;
+      }
+      try {
+        await api.discardFiles(path, trackedPaths, untrackedPaths);
+        get().pushToast("success", "已丢弃选中的工作区改动");
+        patchSession(path, (s) => ({ ...s, selectedFileDiff: null }));
+        await get().openRepo(path, true, get().activeRepoPath === path);
+      } catch (err) {
+        get().pushToast("error", String(err));
+      }
+    },
+
+    commitChangesAction: async (message, amend, pushAfter) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return false;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下不支持真实提交代码");
+        return false;
+      }
+      patchSession(path, (s) => ({ ...s, committing: true }));
+      try {
+        const msg = await api.commitChanges(path, message, amend, pushAfter);
+        patchSession(path, (s) => ({
+          ...s,
+          committing: false,
+          selectedFileDiff: null,
+        }));
+        get().pushToast("success", msg);
+        await get().openRepo(path, true, get().activeRepoPath === path);
+        return true;
+      } catch (err) {
+        patchSession(path, (s) => ({ ...s, committing: false }));
+        get().pushToast("error", String(err));
+        return false;
+      }
+    },
+
+    checkoutBranchAction: async (branchName) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下不支持真实切换分支");
+        return;
+      }
+      try {
+        const msg = await api.checkoutBranch(path, branchName);
+        get().pushToast("success", msg);
+        await get().openRepo(path, true, get().activeRepoPath === path);
+      } catch (err) {
+        get().pushToast("error", String(err));
+      }
+    },
+
+    openPullModal: (opts) =>
+      set({
+        pullModalOpen: true,
+        pullModalPresetRemote: opts?.remote ?? null,
+        pullModalPresetBranch: opts?.branch ?? null,
+      }),
+    closePullModal: () =>
+      set({
+        pullModalOpen: false,
+        pullModalPresetRemote: null,
+        pullModalPresetBranch: null,
+      }),
+
+    pullBranchAction: async (options) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return null;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下不支持 Pull 拉取");
+        return null;
+      }
+      patchSession(path, (s) => ({ ...s, pullingBranch: true }));
+      try {
+        const res = await api.pullBranch(path, options);
+        patchSession(path, (s) => ({ ...s, pullingBranch: false }));
+        if (res.hasConflicts) {
+          get().pushToast("error", res.message);
+        } else {
+          get().pushToast("success", res.message);
+        }
+        set({
+          pullModalOpen: false,
+          pullModalPresetRemote: null,
+          pullModalPresetBranch: null,
+        });
+        await get().openRepo(path, true, get().activeRepoPath === path);
+        return res;
+      } catch (err) {
+        patchSession(path, (s) => ({ ...s, pullingBranch: false }));
+        get().pushToast("error", String(err));
+        return null;
+      }
+    },
+
+    revertCommitAction: async (commitHash) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下不支持 Revert 操作");
+        return;
+      }
+      try {
+        const msg = await api.revertCommit(path, commitHash);
+        get().pushToast("success", msg);
+        await get().openRepo(path, true, get().activeRepoPath === path);
+      } catch (err) {
+        get().pushToast("error", String(err));
+      }
+    },
+
+    resetBranchAction: async (commitHash, mode) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下不支持 Reset 回滚");
+        return;
+      }
+      try {
+        const msg = await api.resetBranchToCommit(path, commitHash, mode);
+        get().pushToast("success", msg);
+        await get().openRepo(path, true, get().activeRepoPath === path);
+      } catch (err) {
+        get().pushToast("error", String(err));
+      }
+    },
+
+    deleteBranchAction: async (branchName, force, deleteRemote) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下不支持删除分支");
+        return;
+      }
+      try {
+        const msg = await api.deleteBranch(
+          path,
+          branchName,
+          force,
+          deleteRemote
+        );
+        get().pushToast("success", msg);
+        if (session.selectedBranch?.name === branchName) {
+          patchSession(path, (s) => ({
+            ...s,
+            selectedBranch: null,
+            commits: [],
+            selectedCommitDetail: null,
+          }));
+        }
+        await get().openRepo(path, true, get().activeRepoPath === path);
+      } catch (err) {
+        get().pushToast("error", String(err));
+      }
+    },
+
+    triggerMergePreview: async (sourceBranch, targetBranch) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session) return;
+
+      if (sourceBranch === targetBranch) {
+        get().pushToast("info", "源分支与目标分支相同，无需合并");
+        return;
+      }
+      if (session.isDemoMode) {
+        const src = session.snapshot.branches.find((b) => b.name === sourceBranch);
+        const tgt = session.snapshot.branches.find((b) => b.name === targetBranch);
+        const deny = session.snapshot.config.flowRules.deny.find(
+          (d) => d.from === src?.role && d.to === tgt?.role
+        );
+        set({
+          mergeModalOpen: true,
+          previewingMerge: false,
+          mergeExecuteResult: null,
+          mergePreview: {
+            sourceBranch,
+            targetBranch,
+            sourceRole: src?.role ?? "other",
+            targetRole: tgt?.role ?? "other",
+            ruleAllowed: !deny,
+            ruleReason: deny?.reason ?? null,
+            hasConflicts: false,
+            conflictFiles: [],
+            commitsToMerge: src?.ahead ?? 1,
+            rawMessage: null,
+          },
+        });
+        return;
+      }
+      set({
+        previewingMerge: true,
+        mergeModalOpen: true,
+        mergePreview: null,
+        mergeExecuteResult: null,
+      });
+      try {
+        const result = await api.previewMerge(path, sourceBranch, targetBranch);
+        set({ mergePreview: result, previewingMerge: false });
+      } catch (err) {
+        set({ previewingMerge: false, mergeModalOpen: false });
+        get().pushToast("error", `冲突预检失败: ${String(err)}`);
+      }
+    },
+
+    executeLocalMerge: async (noFf, pushAfter) => {
+      const path = get().activeRepoPath;
+      const preview = get().mergePreview;
+      if (!path || path === "__overview__" || !preview) return;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下不支持实际修改仓库");
+        return;
+      }
+
+      set({ executingMerge: true, mergeExecuteResult: null });
+      try {
+        const res = await api.executeMerge(
+          path,
+          preview.sourceBranch,
+          preview.targetBranch,
+          noFf,
+          pushAfter
+        );
+        set({ executingMerge: false, mergeExecuteResult: res });
+        if (res.success) {
+          get().pushToast("success", res.message);
+          await get().openRepo(path, true, get().activeRepoPath === path);
+        } else {
+          get().pushToast("error", res.message);
+        }
+      } catch (err) {
+        set({ executingMerge: false });
+        get().pushToast("error", `执行合并失败: ${String(err)}`);
+      }
+    },
+
+    submitCreateMr: async (req) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return null;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下不支持实际创建远端 MR/PR");
+        return null;
+      }
+      set({ executingMerge: true });
+      try {
+        const mr = await api.createRemoteMr(path, req);
+        set({ executingMerge: false });
+        get().pushToast("success", `已创建合并请求 #${mr.number}: ${mr.title}`);
+        await get().loadAccountsAndMrs(path);
+        return mr;
+      } catch (err) {
+        set({ executingMerge: false });
+        get().pushToast("error", String(err));
+        return null;
+      }
+    },
+
+    closeMergeModal: () =>
+      set({
+        mergeModalOpen: false,
+        mergePreview: null,
+        previewingMerge: false,
+        executingMerge: false,
+        mergeExecuteResult: null,
+      }),
+
+    openCreateBranchModal: () => set({ createBranchModalOpen: true }),
+    closeCreateBranchModal: () => set({ createBranchModalOpen: false }),
+
+    submitCreateBranch: async (branchName, baseBranch, checkout, pushToRemote) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return false;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下不支持创建真实分支");
+        return false;
+      }
+      set({ creatingBranch: true });
+      try {
+        await api.createWorkflowBranch(
+          path,
+          branchName,
+          baseBranch,
+          checkout,
+          pushToRemote
+        );
+        get().pushToast(
+          "success",
+          `已从 ${baseBranch} 创建分支 ${branchName}${checkout ? " 并切换过去" : ""}${
+            pushToRemote ? "，且已推送至 origin" : ""
+          }`
+        );
+        set({ createBranchModalOpen: false, creatingBranch: false });
+        await get().openRepo(path, true, get().activeRepoPath === path);
+        return true;
+      } catch (err) {
+        set({ creatingBranch: false });
+        get().pushToast("error", `创建分支失败: ${String(err)}`);
+        await get().openRepo(path, true, get().activeRepoPath === path);
+        return false;
+      }
+    },
+
+    pushBranch: async (branchName) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下不支持推送分支");
+        return;
+      }
+      set({ pushingBranch: true });
+      try {
+        await api.pushBranchToRemote(path, branchName);
+        set({ pushingBranch: false });
+        get().pushToast("success", `已将分支 ${branchName} 推送到 origin`);
+        await get().openRepo(path, true, get().activeRepoPath === path);
+      } catch (err) {
+        set({ pushingBranch: false });
+        get().pushToast("error", String(err));
+      }
+    },
+
+    openRebuildModal: () => set({ rebuildModalOpen: true, rebuildResult: null }),
+    closeRebuildModal: () =>
+      set({ rebuildModalOpen: false, rebuildingTest: false, rebuildResult: null }),
+
+    runRebuildTest: async (
+      targetBranch,
+      baseBranch,
+      featureBranches,
+      dryRun,
+      pushForce
+    ) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return null;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下仅展示重组交互，请打开真实 Git 仓库执行");
+        return null;
+      }
+      set({ rebuildingTest: true, rebuildResult: null });
+      try {
+        const res = await api.rebuildIntegrationBranch(
+          path,
+          targetBranch,
+          baseBranch,
+          featureBranches,
+          dryRun,
+          pushForce
+        );
+        set({ rebuildingTest: false, rebuildResult: res });
+        if (res.success && !dryRun) {
+          get().pushToast("success", res.message);
+          await get().openRepo(path, true, get().activeRepoPath === path);
+        } else if (!res.success) {
+          get().pushToast("error", res.message);
+        }
+        return res;
+      } catch (err) {
+        set({ rebuildingTest: false });
+        get().pushToast("error", `重建集成分支失败: ${String(err)}`);
+        return null;
+      }
+    },
+
+    runBatchHotfixSync: async (hotfixBranch, targetBranches, pushAfter) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return null;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下不支持实际 Cherry-pick 回流");
+        return null;
+      }
+      patchSession(path, (s) => ({
+        ...s,
+        syncingHotfix: true,
+        lastBatchSyncResult: null,
+      }));
+      try {
+        const res = await api.syncHotfixBatch(
+          path,
+          hotfixBranch,
+          targetBranches,
+          pushAfter
+        );
+        patchSession(path, (s) => ({
+          ...s,
+          syncingHotfix: false,
+          lastBatchSyncResult: res,
+        }));
+        const okCount = res.outcomes.filter((o) => o.status === "synced").length;
+        const failCount = res.outcomes.filter(
+          (o) => o.status === "conflict" || o.status === "error"
+        ).length;
+        get().pushToast(
+          failCount > 0 ? "info" : "success",
+          `回流完成：成功 ${okCount} 个分支${failCount > 0 ? `，冲突/失败 ${failCount} 个` : ""}`
+        );
+        await get().openRepo(path, true, get().activeRepoPath === path);
+        return res;
+      } catch (err) {
+        patchSession(path, (s) => ({ ...s, syncingHotfix: false }));
+        get().pushToast("error", `批量回流失败: ${String(err)}`);
+        return null;
+      }
+    },
+
+    openBackupsModal: async () => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session) return;
+      set({ backupsModalOpen: true });
+      if (session.isDemoMode) return;
+      patchSession(path, (s) => ({ ...s, loadingBackups: true }));
+      try {
+        const backups = await api.listBackups(path);
+        patchSession(path, (s) => ({
+          ...s,
+          backups,
+          loadingBackups: false,
+        }));
+      } catch (err) {
+        patchSession(path, (s) => ({ ...s, loadingBackups: false }));
+        get().pushToast("error", `读取快照列表失败: ${String(err)}`);
+      }
+    },
+
+    closeBackupsModal: () => set({ backupsModalOpen: false }),
+
+    rollbackToSnapshot: async (backupRef, targetBranch) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) return;
+      try {
+        const msg = await api.rollbackBackup(path, backupRef, targetBranch);
+        get().pushToast("success", msg);
+        set({ backupsModalOpen: false });
+        await get().openRepo(path, true, get().activeRepoPath === path);
+      } catch (err) {
+        get().pushToast("error", `回滚失败: ${String(err)}`);
+      }
+    },
+
+    openPlatformModal: async () => {
+      set({ platformModalOpen: true });
+      if (!get().isDemoMode && api.isTauriRuntime()) {
+        try {
+          const accounts = await api.listPlatformAccounts();
+          set({ platformAccounts: accounts });
+        } catch {
+          // 忽略读取异常
+        }
+      }
+    },
+
+    closePlatformModal: () => set({ platformModalOpen: false }),
+
+    loadAccountsAndMrs: async (repoPath) => {
+      if (!api.isTauriRuntime()) return;
+      try {
+        const accounts = await api.listPlatformAccounts();
+        set({ platformAccounts: accounts });
+        if (repoPath) {
+          patchSession(repoPath, (s) => ({ ...s, loadingMrs: true }));
+          const mrRes = await api.fetchRemoteMrs(repoPath);
+          patchSession(repoPath, (s) => ({
+            ...s,
+            matchedAccount: mrRes.matchedAccount,
+            remoteIdentity: mrRes.remoteIdentity,
+            remoteMrs: mrRes.mergeRequests,
+            mrWarning: mrRes.warning,
+            loadingMrs: false,
+          }));
+        }
+      } catch (err) {
+        if (repoPath) {
+          patchSession(repoPath, (s) => ({
+            ...s,
+            loadingMrs: false,
+            mrWarning: String(err),
+          }));
+        }
+      }
+    },
+
+    saveAccount: async (payload) => {
+      if (!api.isTauriRuntime()) {
+        get().pushToast("info", "演示模式下无法写入系统凭据管理器");
+        return false;
+      }
+      try {
+        const saved = await api.savePlatformAccount(payload);
+        get().pushToast(
+          "success",
+          `已验证并保存 ${saved.platformType.toUpperCase()} 账号 (${saved.username ?? saved.name})`
+        );
+        const cur = get().activeRepoPath;
+        await get().loadAccountsAndMrs(
+          cur && cur !== "__overview__" ? cur : undefined
+        );
+        return true;
+      } catch (err) {
+        get().pushToast("error", String(err));
+        return false;
+      }
+    },
+
+    removeAccount: async (accountId) => {
+      if (!api.isTauriRuntime()) return;
+      try {
+        await api.deletePlatformAccount(accountId);
+        get().pushToast("success", "已删除平台账号及对应本地凭据");
+        const cur = get().activeRepoPath;
+        await get().loadAccountsAndMrs(
+          cur && cur !== "__overview__" ? cur : undefined
+        );
+      } catch (err) {
+        get().pushToast("error", `删除账号失败: ${String(err)}`);
+      }
+    },
+  };
+});

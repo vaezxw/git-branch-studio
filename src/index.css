@@ -1,0 +1,688 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+:root {
+  color-scheme: dark;
+  --accent-hex: #06b6d4;
+  --accent-rgb: 6, 182, 212;
+  --accent-contrast: #090d16;
+  --bg-canvas: #0b0e14;
+}
+
+body {
+  margin: 0;
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  background-color: var(--bg-canvas);
+  color: var(--color-slate-100);
+  overflow: hidden;
+  transition: background-color 220ms ease, color 180ms ease;
+}
+
+select option {
+  background-color: #111622;
+  color: #e2e8f0;
+}
+
+:root[data-theme="light"] select option,
+:root[data-theme="liquid-glass"] select option {
+  background-color: #ffffff;
+  color: #0f172a;
+}
+
+.font-mono-code {
+  font-family: "JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+::selection {
+  background: rgba(var(--accent-rgb), 0.28);
+  color: inherit;
+}
+
+/* 主强调色按钮文字自动保证高对比度 */
+.bg-cyan-500.text-slate-950,
+.bg-cyan-400.text-slate-950 {
+  color: var(--accent-contrast);
+}
+
+/* Apple 级物理直觉微按压反馈（表格整行/容器外只作用于按钮） */
+button:not(:disabled):active {
+  transform: scale(0.985);
+}
+
+/* 自定义滚动条 */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-canvas);
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1e2636;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #2f3b52;
+}
+
+/* React Flow 暗色默认样式 */
+.react-flow__controls {
+  background: #121721 !important;
+  border: 1px solid #1e2636 !important;
+  border-radius: 10px !important;
+  overflow: hidden;
+}
+
+.react-flow__controls-button {
+  background: #121721 !important;
+  border-bottom: 1px solid #1e2636 !important;
+  fill: #94a3b8 !important;
+}
+
+.react-flow__controls-button:hover {
+  background: #1a2232 !important;
+  fill: #e2e8f0 !important;
+}
+
+.react-flow__minimap {
+  background: #0f141d !important;
+  border: 1px solid #1e2636 !important;
+  border-radius: 10px !important;
+}
+
+/* ================================================================
+ * 浅色模式 (Light) 与 iOS 27 液态玻璃模式 (Liquid Glass) 共有可读色阶
+ * ================================================================ */
+
+:root[data-theme="light"],
+:root[data-theme="liquid-glass"] {
+  --color-slate-50: #0f172a;
+  --color-slate-100: #0f172a;
+  --color-slate-200: #1e293b;
+  --color-slate-300: #334155;
+  --color-slate-400: #475569;
+  --color-slate-500: #64748b;
+  --color-slate-600: #94a3b8;
+
+  /* 语义状态标签在浅色/玻璃底下的高对比深邃色 */
+  --color-emerald-200: #065f46;
+  --color-emerald-300: #047857;
+  --color-emerald-400: #059669;
+  --color-amber-200: #92400e;
+  --color-amber-300: #b45309;
+  --color-amber-400: #d97706;
+  --color-rose-200: #9f1239;
+  --color-rose-300: #be123c;
+  --color-rose-400: #e11d48;
+  --color-sky-200: #075985;
+  --color-sky-300: #0369a1;
+  --color-sky-400: #0284c7;
+  --color-violet-100: #4c1d95;
+  --color-violet-200: #5b21b6;
+  --color-violet-300: #6d28d9;
+  --color-violet-400: #7c3aed;
+  --color-indigo-200: #3730a3;
+  --color-indigo-300: #4338ca;
+  --color-blue-200: #1e40af;
+  --color-blue-300: #1d4ed8;
+  --color-orange-200: #9a3412;
+  --color-orange-300: #c2410c;
+}
+
+:root[data-theme="light"] ::-webkit-scrollbar-track,
+:root[data-theme="liquid-glass"] ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+:root[data-theme="light"] ::-webkit-scrollbar-thumb,
+:root[data-theme="liquid-glass"] ::-webkit-scrollbar-thumb {
+  background: rgba(71, 85, 105, 0.28);
+}
+
+:root[data-theme="light"] ::-webkit-scrollbar-thumb:hover,
+:root[data-theme="liquid-glass"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(71, 85, 105, 0.48);
+}
+
+:root[data-theme="light"] .text-white,
+:root[data-theme="liquid-glass"] .text-white {
+  color: #0f172a;
+}
+
+:root[data-theme="light"] [style*="background-color"] .text-white,
+:root[data-theme="liquid-glass"] [style*="background-color"] .text-white,
+:root[data-theme="light"] .bg-emerald-500 .text-white,
+:root[data-theme="liquid-glass"] .bg-emerald-500 .text-white,
+:root[data-theme="light"] .bg-rose-500.text-white,
+:root[data-theme="liquid-glass"] .bg-rose-500.text-white {
+  color: #ffffff;
+}
+
+:root[data-theme="light"] .bg-rose-950\/90,
+:root[data-theme="liquid-glass"] .bg-rose-950\/90 {
+  background-color: rgba(255, 241, 242, 0.94);
+}
+
+:root[data-theme="light"] .bg-rose-950\/50,
+:root[data-theme="liquid-glass"] .bg-rose-950\/50 {
+  background-color: rgba(255, 228, 230, 0.72);
+}
+
+:root[data-theme="light"] .bg-emerald-950\/90,
+:root[data-theme="liquid-glass"] .bg-emerald-950\/90 {
+  background-color: rgba(236, 253, 245, 0.94);
+}
+
+:root[data-theme="light"] .bg-black\/70,
+:root[data-theme="light"] .bg-black\/65 {
+  background-color: rgba(15, 23, 42, 0.36);
+}
+
+:root[data-theme="liquid-glass"] .bg-black\/70,
+:root[data-theme="liquid-glass"] .bg-black\/65 {
+  background-color: rgba(15, 23, 42, 0.24);
+  backdrop-filter: blur(12px);
+}
+
+:root[data-theme="light"] .bg-emerald-500\/12,
+:root[data-theme="liquid-glass"] .bg-emerald-500\/12 {
+  background-color: rgba(16, 185, 129, 0.14);
+}
+
+:root[data-theme="light"] .bg-rose-500\/12,
+:root[data-theme="liquid-glass"] .bg-rose-500\/12 {
+  background-color: rgba(244, 63, 94, 0.12);
+}
+
+:root[data-theme="light"] .divide-\[\#141A24\] > :not(:last-child),
+:root[data-theme="light"] .divide-\[\#151B26\] > :not(:last-child),
+:root[data-theme="light"] .divide-\[\#161C28\] > :not(:last-child),
+:root[data-theme="light"] .divide-\[\#1A2130\] > :not(:last-child) {
+  border-color: #e2e8f0;
+}
+
+:root[data-theme="liquid-glass"] .divide-\[\#141A24\] > :not(:last-child),
+:root[data-theme="liquid-glass"] .divide-\[\#151B26\] > :not(:last-child),
+:root[data-theme="liquid-glass"] .divide-\[\#161C28\] > :not(:last-child),
+:root[data-theme="liquid-glass"] .divide-\[\#1A2130\] > :not(:last-child) {
+  border-color: rgba(15, 23, 42, 0.075);
+}
+
+/* ================================================================
+ * 浅色模式 (Light) 表面与边框桥接
+ * ================================================================ */
+
+:root[data-theme="light"] .bg-\[\#0B0E14\],
+:root[data-theme="light"] .bg-\[\#0B0E14\]\/60,
+:root[data-theme="light"] .bg-\[\#0B0E14\]\/70,
+:root[data-theme="light"] .bg-\[\#0B0E14\]\/90,
+:root[data-theme="light"] .bg-\[\#090C11\],
+:root[data-theme="light"] .bg-\[\#0D1118\] {
+  background-color: #f3f6fb;
+}
+
+:root[data-theme="light"] .bg-\[\#080B10\] {
+  background-color: #e9eff7;
+}
+
+:root[data-theme="light"] .bg-\[\#0F141D\],
+:root[data-theme="light"] .bg-\[\#0F141D\]\/80,
+:root[data-theme="light"] .bg-\[\#111620\],
+:root[data-theme="light"] .bg-\[\#111622\],
+:root[data-theme="light"] .bg-\[\#111827\],
+:root[data-theme="light"] .bg-\[\#111827\]\/70,
+:root[data-theme="light"] .bg-\[\#121721\],
+:root[data-theme="light"] .bg-\[\#121721\]\/92 {
+  background-color: #ffffff;
+}
+
+:root[data-theme="light"] .bg-\[\#141B29\],
+:root[data-theme="light"] .bg-\[\#141A26\],
+:root[data-theme="light"] .bg-\[\#101622\],
+:root[data-theme="light"] .bg-\[\#131924\],
+:root[data-theme="light"] .bg-\[\#131C2B\] {
+  background-color: #f1f5fa;
+}
+
+:root[data-theme="light"] .bg-\[\#161D2B\],
+:root[data-theme="light"] .bg-\[\#161D2B\]\/70,
+:root[data-theme="light"] .bg-\[\#162033\],
+:root[data-theme="light"] .bg-\[\#171F2E\],
+:root[data-theme="light"] .bg-\[\#182030\],
+:root[data-theme="light"] .bg-\[\#1A2232\],
+:root[data-theme="light"] .bg-\[\#1E2636\] {
+  background-color: #e7eef7;
+}
+
+:root[data-theme="light"] .bg-\[\#1E2738\],
+:root[data-theme="light"] .bg-\[\#242F45\],
+:root[data-theme="light"] .bg-\[\#233047\],
+:root[data-theme="light"] .bg-\[\#1D283B\],
+:root[data-theme="light"] .bg-\[\#172133\],
+:root[data-theme="light"] .bg-\[\#172336\],
+:root[data-theme="light"] .bg-\[\#172C46\],
+:root[data-theme="light"] .bg-\[\#192438\],
+:root[data-theme="light"] .bg-\[\#192233\],
+:root[data-theme="light"] .bg-\[\#172030\] {
+  background-color: color-mix(in srgb, var(--accent-hex) 12%, #ffffff);
+}
+
+:root[data-theme="light"] .hover\:bg-\[\#121721\]:hover,
+:root[data-theme="light"] .hover\:bg-\[\#141B29\]:hover,
+:root[data-theme="light"] .hover\:bg-\[\#131924\]:hover,
+:root[data-theme="light"] .hover\:bg-\[\#131A26\]:hover,
+:root[data-theme="light"] .hover\:bg-\[\#161D2B\]:hover,
+:root[data-theme="light"] .hover\:bg-\[\#161D2B\]\/70:hover,
+:root[data-theme="light"] .hover\:bg-\[\#171F2E\]:hover,
+:root[data-theme="light"] .hover\:bg-\[\#182030\]:hover,
+:root[data-theme="light"] .hover\:bg-\[\#172030\]:hover,
+:root[data-theme="light"] .hover\:bg-\[\#192233\]:hover,
+:root[data-theme="light"] .hover\:bg-\[\#1E2636\]:hover {
+  background-color: #e9eff8;
+}
+
+:root[data-theme="light"] .hover\:bg-\[\#1A2232\]:hover,
+:root[data-theme="light"] .hover\:bg-\[\#1E2738\]:hover,
+:root[data-theme="light"] .hover\:bg-\[\#232E44\]:hover,
+:root[data-theme="light"] .hover\:bg-\[\#232F46\]:hover,
+:root[data-theme="light"] .hover\:bg-\[\#233047\]:hover,
+:root[data-theme="light"] .hover\:bg-\[\#242F45\]:hover,
+:root[data-theme="light"] .hover\:bg-\[\#2A3750\]:hover {
+  background-color: #dce6f3;
+}
+
+:root[data-theme="light"] .border-\[\#0B0E14\],
+:root[data-theme="light"] .border-\[\#121721\],
+:root[data-theme="light"] .border-\[\#1E2636\],
+:root[data-theme="light"] .border-\[\#19202E\],
+:root[data-theme="light"] .border-\[\#1A2130\],
+:root[data-theme="light"] .border-\[\#1B2231\],
+:root[data-theme="light"] .border-\[\#1B2333\],
+:root[data-theme="light"] .border-\[\#182030\],
+:root[data-theme="light"] .border-\[\#171E2C\] {
+  border-color: #dde5f0;
+}
+
+:root[data-theme="light"] .border-\[\#263147\],
+:root[data-theme="light"] .border-\[\#253046\],
+:root[data-theme="light"] .border-\[\#232D42\],
+:root[data-theme="light"] .border-\[\#222C40\],
+:root[data-theme="light"] .border-\[\#243044\],
+:root[data-theme="light"] .border-\[\#28344B\],
+:root[data-theme="light"] .border-\[\#2A354D\],
+:root[data-theme="light"] .border-\[\#2B3750\],
+:root[data-theme="light"] .border-\[\#2D3B55\],
+:root[data-theme="light"] .border-\[\#2E3A52\] {
+  border-color: #cbd5e1;
+}
+
+:root[data-theme="light"] .react-flow__controls,
+:root[data-theme="light"] .react-flow__minimap {
+  background: #ffffff !important;
+  border: 1px solid #cbd5e1 !important;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+}
+
+:root[data-theme="light"] .react-flow__controls-button {
+  background: #ffffff !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+  fill: #475569 !important;
+}
+
+:root[data-theme="light"] .react-flow__controls-button:hover {
+  background: #f1f5f9 !important;
+  fill: #0f172a !important;
+}
+
+/* ================================================================
+ * iOS 27 液态玻璃风格 (Liquid Glass) — 三层空间景深与折射材质体系
+ * 层级0：饱含极光景深色彩与微妙微光肌理的桌面壁纸舞台 (.gbs-liquid-mesh)
+ * 层级1：高透亮悬浮玻璃工作板块 (.gbs-glass-pane / .gbs-swimlane-band)
+ * 层级2：高光立体晶莹卡片与浮层 (.gbs-branch-card / .gbs-popover / .gbs-glass-inset)
+ * ================================================================ */
+
+.gbs-liquid-mesh {
+  background-color: var(--bg-canvas);
+}
+
+:root[data-theme="liquid-glass"] .gbs-liquid-mesh {
+  background-color: #c5d6ec;
+  background-image:
+    radial-gradient(56% 52% at 10% 8%, rgba(var(--accent-rgb), 0.38) 0%, transparent 64%),
+    radial-gradient(50% 48% at 90% 10%, rgba(99, 102, 241, 0.34) 0%, transparent 64%),
+    radial-gradient(55% 54% at 84% 88%, rgba(14, 165, 233, 0.34) 0%, transparent 66%),
+    radial-gradient(48% 48% at 16% 86%, rgba(16, 185, 129, 0.28) 0%, transparent 64%),
+    radial-gradient(40% 35% at 50% 48%, rgba(255, 255, 255, 0.42) 0%, transparent 70%),
+    linear-gradient(145deg, #c4d7ee 0%, #d7e3f5 50%, #cad8ed 100%) !important;
+}
+
+/* 原子颜色类名回退覆盖（供弹窗、次级条及内嵌子元素使用） */
+:root[data-theme="liquid-glass"] .bg-\[\#0B0E14\],
+:root[data-theme="liquid-glass"] .bg-\[\#0B0E14\]\/60,
+:root[data-theme="liquid-glass"] .bg-\[\#0B0E14\]\/70,
+:root[data-theme="liquid-glass"] .bg-\[\#0B0E14\]\/90,
+:root[data-theme="liquid-glass"] .bg-\[\#090C11\],
+:root[data-theme="liquid-glass"] .bg-\[\#0D1118\] {
+  background: rgba(255, 255, 255, 0.44);
+}
+
+:root[data-theme="liquid-glass"] .bg-\[\#080B10\] {
+  background: rgba(255, 255, 255, 0.48);
+  backdrop-filter: blur(26px) saturate(210%);
+  -webkit-backdrop-filter: blur(26px) saturate(210%);
+}
+
+:root[data-theme="liquid-glass"] .bg-\[\#0F141D\],
+:root[data-theme="liquid-glass"] .bg-\[\#0F141D\]\/80,
+:root[data-theme="liquid-glass"] .bg-\[\#111620\],
+:root[data-theme="liquid-glass"] .bg-\[\#111827\],
+:root[data-theme="liquid-glass"] .bg-\[\#111827\]\/70,
+:root[data-theme="liquid-glass"] .bg-\[\#121721\],
+:root[data-theme="liquid-glass"] .bg-\[\#121721\]\/92 {
+  background: linear-gradient(
+    152deg,
+    rgba(255, 255, 255, 0.66) 0%,
+    rgba(244, 249, 255, 0.46) 100%
+  );
+  backdrop-filter: blur(24px) saturate(200%);
+  -webkit-backdrop-filter: blur(24px) saturate(200%);
+  box-shadow:
+    0 0 0 1px rgba(15, 23, 42, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 10px 28px -10px rgba(15, 23, 42, 0.12);
+}
+
+:root[data-theme="liquid-glass"] .bg-\[\#111622\],
+:root[data-theme="liquid-glass"] .gbs-popover {
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.88) 0%,
+    rgba(245, 250, 255, 0.78) 100%
+  );
+  backdrop-filter: blur(36px) saturate(220%);
+  -webkit-backdrop-filter: blur(36px) saturate(220%);
+  border-color: rgba(255, 255, 255, 0.88) !important;
+  box-shadow:
+    0 0 0 1px rgba(15, 23, 42, 0.09),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.98),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.45),
+    0 24px 60px -12px rgba(15, 23, 42, 0.22);
+}
+
+:root[data-theme="liquid-glass"] .bg-\[\#141B29\],
+:root[data-theme="liquid-glass"] .bg-\[\#141A26\],
+:root[data-theme="liquid-glass"] .bg-\[\#101622\],
+:root[data-theme="liquid-glass"] .bg-\[\#131924\],
+:root[data-theme="liquid-glass"] .bg-\[\#131C2B\] {
+  background: rgba(255, 255, 255, 0.46);
+}
+
+:root[data-theme="liquid-glass"] .bg-\[\#161D2B\],
+:root[data-theme="liquid-glass"] .bg-\[\#161D2B\]\/70,
+:root[data-theme="liquid-glass"] .bg-\[\#162033\],
+:root[data-theme="liquid-glass"] .bg-\[\#171F2E\],
+:root[data-theme="liquid-glass"] .bg-\[\#182030\],
+:root[data-theme="liquid-glass"] .bg-\[\#1A2232\],
+:root[data-theme="liquid-glass"] .bg-\[\#1E2636\] {
+  background: rgba(255, 255, 255, 0.56);
+  box-shadow:
+    0 0 0 1px rgba(15, 23, 42, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.88);
+}
+
+:root[data-theme="liquid-glass"] .bg-\[\#1E2738\],
+:root[data-theme="liquid-glass"] .bg-\[\#242F45\],
+:root[data-theme="liquid-glass"] .bg-\[\#233047\],
+:root[data-theme="liquid-glass"] .bg-\[\#1D283B\],
+:root[data-theme="liquid-glass"] .bg-\[\#172133\],
+:root[data-theme="liquid-glass"] .bg-\[\#172336\],
+:root[data-theme="liquid-glass"] .bg-\[\#172C46\],
+:root[data-theme="liquid-glass"] .bg-\[\#192438\],
+:root[data-theme="liquid-glass"] .bg-\[\#192233\],
+:root[data-theme="liquid-glass"] .bg-\[\#172030\] {
+  background: color-mix(in srgb, var(--accent-hex) 14%, rgba(255, 255, 255, 0.72));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent-hex) 22%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+:root[data-theme="liquid-glass"] .hover\:bg-\[\#121721\]:hover,
+:root[data-theme="liquid-glass"] .hover\:bg-\[\#141B29\]:hover,
+:root[data-theme="liquid-glass"] .hover\:bg-\[\#131924\]:hover,
+:root[data-theme="liquid-glass"] .hover\:bg-\[\#131A26\]:hover,
+:root[data-theme="liquid-glass"] .hover\:bg-\[\#161D2B\]:hover,
+:root[data-theme="liquid-glass"] .hover\:bg-\[\#161D2B\]\/70:hover,
+:root[data-theme="liquid-glass"] .hover\:bg-\[\#171F2E\]:hover,
+:root[data-theme="liquid-glass"] .hover\:bg-\[\#182030\]:hover,
+:root[data-theme="liquid-glass"] .hover\:bg-\[\#172030\]:hover,
+:root[data-theme="liquid-glass"] .hover\:bg-\[\#192233\]:hover,
+:root[data-theme="liquid-glass"] .hover\:bg-\[\#1E2636\]:hover {
+  background: color-mix(in srgb, var(--accent-hex) 8%, rgba(255, 255, 255, 0.74));
+}
+
+:root[data-theme="liquid-glass"] .hover\:bg-\[\#1A2232\]:hover,
+:root[data-theme="liquid-glass"] .hover\:bg-\[\#1E2738\]:hover,
+:root[data-theme="liquid-glass"] .hover\:bg-\[\#232E44\]:hover,
+:root[data-theme="liquid-glass"] .hover\:bg-\[\#232F46\]:hover,
+:root[data-theme="liquid-glass"] .hover\:bg-\[\#233047\]:hover,
+:root[data-theme="liquid-glass"] .hover\:bg-\[\#242F45\]:hover,
+:root[data-theme="liquid-glass"] .hover\:bg-\[\#2A3750\]:hover {
+  background: color-mix(in srgb, var(--accent-hex) 14%, rgba(255, 255, 255, 0.86));
+}
+
+:root[data-theme="liquid-glass"] .border-\[\#0B0E14\],
+:root[data-theme="liquid-glass"] .border-\[\#121721\],
+:root[data-theme="liquid-glass"] .border-\[\#1E2636\],
+:root[data-theme="liquid-glass"] .border-\[\#19202E\],
+:root[data-theme="liquid-glass"] .border-\[\#1A2130\],
+:root[data-theme="liquid-glass"] .border-\[\#1B2231\],
+:root[data-theme="liquid-glass"] .border-\[\#1B2333\],
+:root[data-theme="liquid-glass"] .border-\[\#182030\],
+:root[data-theme="liquid-glass"] .border-\[\#171E2C\] {
+  border-color: rgba(15, 23, 42, 0.085);
+}
+
+:root[data-theme="liquid-glass"] .border-\[\#263147\],
+:root[data-theme="liquid-glass"] .border-\[\#253046\],
+:root[data-theme="liquid-glass"] .border-\[\#232D42\],
+:root[data-theme="liquid-glass"] .border-\[\#222C40\],
+:root[data-theme="liquid-glass"] .border-\[\#243044\],
+:root[data-theme="liquid-glass"] .border-\[\#28344B\],
+:root[data-theme="liquid-glass"] .border-\[\#2A354D\],
+:root[data-theme="liquid-glass"] .border-\[\#2B3750\],
+:root[data-theme="liquid-glass"] .border-\[\#2D3B55\],
+:root[data-theme="liquid-glass"] .border-\[\#2E3A52\] {
+  border-color: rgba(15, 23, 42, 0.14);
+}
+
+/* ================= 语义空间容器覆盖：确保悬浮分体玻璃板块呈现真空间层次 ================= */
+
+/* 透明舞台底（透出背后绚丽极光壁纸） */
+:root[data-theme="liquid-glass"] .gbs-stage {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+
+/* 树形页与多仓总览：在液态玻璃下开启 10px 悬浮外边距，让各玻璃模块之间透出底色光影 */
+:root[data-theme="liquid-glass"] .gbs-tree-stage {
+  padding: 10px;
+  gap: 8px;
+}
+
+:root[data-theme="liquid-glass"] .gbs-overview-stage {
+  padding: 10px;
+  gap: 10px;
+}
+
+:root[data-theme="liquid-glass"] .gbs-tree-stack {
+  gap: 8px;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* 悬浮顶级玻璃条（顶栏 & 二级栏） */
+:root[data-theme="liquid-glass"] .gbs-glass-topbar {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.58) 0%,
+    rgba(244, 249, 255, 0.42) 100%
+  ) !important;
+  backdrop-filter: blur(28px) saturate(210%) !important;
+  -webkit-backdrop-filter: blur(28px) saturate(210%) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.72) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 4px 20px -6px rgba(15, 23, 42, 0.08) !important;
+}
+
+/* 核心分体悬浮玻璃工作面板（左栏、右上图谱卡、右下明细卡、首页Bento卡、右侧抽屉） */
+:root[data-theme="liquid-glass"] .gbs-glass-pane {
+  border-radius: 18px !important;
+  border: 1px solid rgba(255, 255, 255, 0.82) !important;
+  background: linear-gradient(
+    152deg,
+    rgba(255, 255, 255, 0.64) 0%,
+    rgba(242, 248, 255, 0.42) 100%
+  ) !important;
+  backdrop-filter: blur(28px) saturate(210%) !important;
+  -webkit-backdrop-filter: blur(28px) saturate(210%) !important;
+  box-shadow:
+    0 0 0 1px rgba(15, 23, 42, 0.07),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.36),
+    0 14px 36px -10px rgba(15, 23, 42, 0.16) !important;
+}
+
+/* 玻璃面板内部嵌套子卡片（首页功能微卡、最近仓库、内部按钮与输入框） */
+:root[data-theme="liquid-glass"] .gbs-glass-inset {
+  background: rgba(255, 255, 255, 0.56) !important;
+  border: 1px solid rgba(15, 23, 42, 0.08) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 4px 12px -4px rgba(15, 23, 42, 0.06) !important;
+}
+
+:root[data-theme="liquid-glass"] .gbs-glass-inset:hover {
+  background: rgba(255, 255, 255, 0.8) !important;
+  border-color: color-mix(in srgb, var(--accent-hex) 35%, rgba(15, 23, 42, 0.12)) !important;
+}
+
+/* 已在 glass-pane 内部承担内容区的表/代码区设为透明融合，避免多叠白糊掉极光 */
+:root[data-theme="liquid-glass"] .gbs-graph-panel,
+:root[data-theme="liquid-glass"] .gbs-pane-header {
+  background: rgba(255, 255, 255, 0.28) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme="liquid-glass"] .gbs-graph-panel {
+  background: transparent !important;
+}
+
+:root[data-theme="liquid-glass"] .gbs-diff-pane {
+  background: rgba(255, 255, 255, 0.34) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* 玻璃大面板内部的次级栏/头去除重复模糊与阴影，防止白层叠加发闷 */
+:root[data-theme="liquid-glass"] .gbs-glass-pane .bg-\[\#0F141D\],
+:root[data-theme="liquid-glass"] .gbs-glass-pane .bg-\[\#121721\]:not(button):not(.gbs-glass-inset),
+:root[data-theme="liquid-glass"] .gbs-glass-pane .bg-\[\#0B0E14\]:not(button):not(input):not(textarea):not(.gbs-glass-inset) {
+  background: rgba(255, 255, 255, 0.22);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+
+:root[data-theme="liquid-glass"] .gbs-drawer-pane {
+  margin: 10px 10px 10px 0;
+  height: calc(100% - 20px) !important;
+}
+
+:root[data-theme="liquid-glass"] .gbs-resize-handle {
+  margin: 0 !important;
+  background: transparent !important;
+}
+
+:root[data-theme="liquid-glass"] .gbs-resize-handle > div {
+  background: rgba(15, 23, 42, 0.08);
+  border-radius: 9999px;
+}
+
+:root[data-theme="liquid-glass"] .gbs-resize-handle:hover > div {
+  background: var(--accent-hex);
+}
+
+/* 画布模式：通透泳道玻璃板 vs 高亮悬浮分支卡片（形成三层清晰反差） */
+:root[data-theme="liquid-glass"] .gbs-swimlane-band {
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.38) 0%,
+    rgba(241, 247, 255, 0.24) 100%
+  ) !important;
+  backdrop-filter: blur(18px) saturate(185%) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(185%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.78) !important;
+  box-shadow:
+    0 0 0 1px rgba(15, 23, 42, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 12px 32px -12px rgba(15, 23, 42, 0.12) !important;
+}
+
+:root[data-theme="liquid-glass"] .gbs-branch-card {
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.9) 0%,
+    rgba(248, 251, 255, 0.76) 100%
+  ) !important;
+  backdrop-filter: blur(24px) saturate(210%) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(210%) !important;
+  border-color: rgba(15, 23, 42, 0.1) !important;
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 1),
+    0 10px 24px -6px rgba(15, 23, 42, 0.14) !important;
+}
+
+:root[data-theme="liquid-glass"] .gbs-branch-card:hover {
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 1),
+    0 14px 32px -6px rgba(15, 23, 42, 0.2) !important;
+}
+
+:root[data-theme="liquid-glass"] .react-flow__controls,
+:root[data-theme="liquid-glass"] .react-flow__minimap {
+  background: rgba(255, 255, 255, 0.72) !important;
+  backdrop-filter: blur(24px) saturate(200%);
+  -webkit-backdrop-filter: blur(24px) saturate(200%);
+  border: 1px solid rgba(255, 255, 255, 0.88) !important;
+  box-shadow:
+    0 0 0 1px rgba(15, 23, 42, 0.08),
+    0 12px 30px rgba(15, 23, 42, 0.14);
+}
+
+:root[data-theme="liquid-glass"] .react-flow__controls-button {
+  background: transparent !important;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08) !important;
+  fill: #334155 !important;
+}
+
+:root[data-theme="liquid-glass"] .react-flow__controls-button:hover {
+  background: rgba(255, 255, 255, 0.8) !important;
+  fill: #0f172a !important;
+}

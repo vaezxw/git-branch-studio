@@ -1,0 +1,57 @@
+pub mod commands;
+pub mod git;
+pub mod platform;
+pub mod watcher;
+pub mod workflow;
+
+use crate::git::worktree::RepoLockRegistry;
+use crate::watcher::RepoWatcherState;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .manage(RepoLockRegistry::default())
+        .manage(RepoWatcherState::default())
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            commands::open_repository,
+            commands::init_workflow_config,
+            commands::preview_merge,
+            commands::get_branch_commits,
+            commands::scan_hotfix_sync,
+            commands::create_workflow_branch,
+            commands::push_branch_to_remote,
+            commands::fetch_remote,
+            commands::execute_merge,
+            commands::rebuild_integration_branch,
+            commands::sync_hotfix_batch,
+            commands::list_backups,
+            commands::rollback_backup,
+            commands::list_platform_accounts,
+            commands::save_platform_account,
+            commands::delete_platform_account,
+            commands::fetch_remote_mrs,
+            commands::create_remote_mr,
+            commands::open_external_url,
+            commands::get_commit_detail,
+            commands::get_commit_file_diff,
+            commands::get_working_tree_status,
+            commands::get_working_file_diff,
+            commands::stage_files,
+            commands::unstage_files,
+            commands::discard_files,
+            commands::commit_changes,
+            commands::checkout_branch,
+            commands::pull_branch,
+            commands::revert_commit,
+            commands::reset_branch_to_commit,
+            commands::delete_branch,
+            commands::unwatch_repository,
+            commands::scan_git_repositories,
+            commands::batch_fetch_repositories,
+            commands::batch_create_branch,
+            commands::get_commit_graph,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

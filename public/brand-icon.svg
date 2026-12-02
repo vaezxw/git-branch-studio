@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <!-- 底座深空渐变 -->
+    <linearGradient id="gbsBase" x1="120" y1="80" x2="900" y2="940" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#172542" />
+      <stop offset="48%" stop-color="#0E1729" />
+      <stop offset="100%" stop-color="#070B14" />
+    </linearGradient>
+
+    <!-- 顶部极光环境辉光 -->
+    <radialGradient id="gbsGlowCyan" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(270 210) rotate(48) scale(640)">
+      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.34" />
+      <stop offset="55%" stop-color="#0EA5E9" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#0EA5E9" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="gbsGlowViolet" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(790 790) rotate(-135) scale(560)">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.28" />
+      <stop offset="60%" stop-color="#10B981" stop-opacity="0.07" />
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- 外框玻璃镜面边缘高光 -->
+    <linearGradient id="gbsRim" x1="160" y1="64" x2="860" y2="960" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.46" />
+      <stop offset="35%" stop-color="#67E8F9" stop-opacity="0.26" />
+      <stop offset="70%" stop-color="#38BDF8" stop-opacity="0.12" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.22" />
+    </linearGradient>
+
+    <!-- 玻璃斜向高光层 -->
+    <linearGradient id="gbsGlassSheen" x1="120" y1="60" x2="620" y2="620" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.20" />
+      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.04" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+
+    <!-- 主干轨线渐变（翡翠 -> 青） -->
+    <linearGradient id="gbsTrunkGrad" x1="360" y1="760" x2="360" y2="250" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE" />
+      <stop offset="55%" stop-color="#34D399" />
+      <stop offset="100%" stop-color="#6EE7B7" />
+    </linearGradient>
+
+    <!-- 分支轨线渐变（极光青 -> 靛蓝紫） -->
+    <linearGradient id="gbsBranchGrad" x1="360" y1="670" x2="684" y2="330" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE" />
+      <stop offset="50%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#A78BFA" />
+    </linearGradient>
+
+    <!-- 微弱图形发光 -->
+    <filter id="gbsSoftGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="18" flood-color="#06B6D4" flood-opacity="0.32" />
+    </filter>
+  </defs>
+
+  <!-- Squircle 底座 -->
+  <rect x="56" y="56" width="912" height="912" rx="224" fill="url(#gbsBase)" />
+  <rect x="56" y="56" width="912" height="912" rx="224" fill="url(#gbsGlowCyan)" />
+  <rect x="56" y="56" width="912" height="912" rx="224" fill="url(#gbsGlowViolet)" />
+
+  <!-- 玻璃曲面高光 -->
+  <path d="M280 56 H744 C867.7 56 968 156.3 968 280 V380 C740 480 420 500 56 360 V280 C56 156.3 156.3 56 280 56 Z" fill="url(#gbsGlassSheen)" />
+
+  <!-- 外边框折射线 -->
+  <rect x="61" y="61" width="902" height="902" rx="219" stroke="url(#gbsRim)" stroke-width="10" />
+
+  <!-- 背景精致网格/轨线辅助线（极低透明度增加工程纵深感） -->
+  <line x1="210" y1="512" x2="814" y2="512" stroke="#FFFFFF" stroke-opacity="0.045" stroke-width="6" stroke-dasharray="16 20" />
+  <line x1="210" y1="350" x2="814" y2="350" stroke="#FFFFFF" stroke-opacity="0.035" stroke-width="6" stroke-dasharray="16 20" />
+
+  <!-- 核心双轨 Git 拓扑图形 -->
+  <g filter="url(#gbsSoftGlow)">
+    <!-- 主干垂直轨道 -->
+    <path d="M352 720 V304" stroke="url(#gbsTrunkGrad)" stroke-width="64" stroke-linecap="round" />
+
+    <!-- 分叉平滑贝塞尔轨道 -->
+    <path
+      d="M352 676 C352 544, 672 560, 672 414 V358"
+      stroke="url(#gbsBranchGrad)"
+      stroke-width="64"
+      stroke-linecap="round"
+    />
+
+    <!-- 节点1：底部合并源头锚点 -->
+    <circle cx="352" cy="726" r="78" fill="#0B1322" stroke="#22D3EE" stroke-width="34" />
+    <circle cx="352" cy="726" r="24" fill="#F0FDFA" />
+
+    <!-- 节点2：顶部主干锚点 -->
+    <circle cx="352" cy="288" r="78" fill="#0B1322" stroke="#34D399" stroke-width="34" />
+    <circle cx="352" cy="288" r="24" fill="#ECFDF5" />
+
+    <!-- 节点3：右侧迭代分支锚点 -->
+    <circle cx="672" cy="348" r="78" fill="#0B1322" stroke="#818CF8" stroke-width="34" />
+    <circle cx="672" cy="348" r="24" fill="#EEF2FF" />
+  </g>
+</svg>

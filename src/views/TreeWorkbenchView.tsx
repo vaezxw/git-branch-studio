@@ -1,0 +1,1261 @@
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Cloud,
+  CloudDownload,
+  FileEdit,
+  FolderGit,
+  GitBranch,
+  GitCommitHorizontal,
+  Globe,
+  Loader2,
+  Minus,
+  Plus,
+  RotateCcw,
+  Send,
+  Trash2,
+  Undo2,
+  X,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CommitGraphPanel } from "../components/CommitGraphPanel";
+import { DiffViewer } from "../components/DiffViewer";
+import {
+  remoteBranchToBranchInfo,
+  useRepoStore,
+} from "../stores/useRepoStore";
+import type { BranchInfo, RemoteBranchInfo } from "../types/git";
+import { formatDateTime, getRoleMeta } from "../utils/roles";
+
+const ROLE_ORDER = [
+  "production",
+  "release",
+  "integration",
+  "feature",
+  "hotfix",
+  "customer",
+  "other",
+];
+
+const LAYOUT_SIZES_KEY = "git-branch-studio:tree-panel-sizes";
+
+interface PanelSizes {
+  left: number;
+  middle: number;
+  files: number;
+  graphHeight: number;
+}
+
+const DEFAULT_SIZES: PanelSizes = {
+  left: 258,
+  middle: 390,
+  files: 280,
+  graphHeight: 330,
+};
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val));
+}
+
+function loadPanelSizes(): PanelSizes {
+  try {
+    const raw = localStorage.getItem(LAYOUT_SIZES_KEY);
+    if (!raw) return DEFAULT_SIZES;
+    const parsed = JSON.parse(raw) as Partial<PanelSizes>;
+    return {
+      left: clamp(parsed.left ?? DEFAULT_SIZES.left, 190, 480),
+      middle: clamp(parsed.middle ?? DEFAULT_SIZES.middle, 260, 640),
+      files: clamp(parsed.files ?? DEFAULT_SIZES.files, 180, 560),
+      graphHeight: clamp(parsed.graphHeight ?? DEFAULT_SIZES.graphHeight, 160, 680),
+    };
+  } catch {
+    return DEFAULT_SIZES;
+  }
+}
+
+function VerticalResizeHandle({
+  active,
+  onMouseDown,
+}: {
+  active: boolean;
+  onMouseDown: (e: React.MouseEvent) => void;
+}) {
+  return (
+    <div
+      onMouseDown={onMouseDown}
+      title="按住左右拖拽调整列宽"
+      className="gbs-resize-handle relative w-[5px] -mx-[2px] z-20 shrink-0 cursor-col-resize group select-none flex justify-center"
+    >
+      <div
+        className={`w-[1px] h-full transition-colors ${
+          active
+            ? "bg-cyan-400 w-[2px]"
+            : "bg-[#1E2636] group-hover:bg-cyan-400/80 group-hover:w-[2px]"
+        }`}
+      />
+    </div>
+  );
+}
+
+function HorizontalResizeHandle({
+  active,
+  onMouseDown,
+}: {
+  active: boolean;
+  onMouseDown: (e: React.MouseEvent) => void;
+}) {
+  return (
+    <div
+      onMouseDown={onMouseDown}
+      title="按住上下拖拽调整图谱与详情区高度"
+      className="gbs-resize-handle relative h-[5px] -my-[2px] z-20 shrink-0 cursor-row-resize group select-none flex items-center"
+    >
+      <div
+        className={`h-[1px] w-full transition-colors ${
+          active
+            ? "bg-cyan-400 h-[2px]"
+            : "bg-[#1E2636] group-hover:bg-cyan-400/80 group-hover:h-[2px]"
+        }`}
+      />
+    </div>
+  );
+}
+
+export function TreeWorkbenchView() {
+  const {
+    snapshot,
+    isDemoMode,
+    selectedBranch,
+    selectedCommitDetail,
+    loadingCommitDetail,
+    selectedFileDiff,
+    loadingFileDiff,
+    workingStatus,
+    loadingWorkingStatus,
+    committing,
+    fetchingRemote,
+    selectBranch,
+    loadCommitDetail,
+    loadCommitFileDiff,
+    loadWorkingStatus,
+    loadWorkingFileDiff,
+    stageFilesAction,
+    unstageFilesAction,
+    discardFilesAction,
+    commitChangesAction,
+    checkoutBranchAction,
+    fetchAllRemote,
+    revertCommitAction,
+    resetBranchAction,
+    deleteBranchAction,
+    triggerMergePreview,
+    openCreateBranchModal,
+    openPullModal,
+    loadCommitGraph,
+  } = useRepoStore();
+
+  const [sizes, setSizes] = useState<PanelSizes>(loadPanelSizes);
+  const [draggingKey, setDraggingKey] = useState<keyof PanelSizes | null>(null);
+  const sizesRef = useRef(sizes);
+  sizesRef.current = sizes;
+
+  const [panelMode, setPanelMode] = useState<"history" | "changes">("history");
+  const [collapsedGroups, setCollapsedGroups] = useState<
+    Record<string, boolean>
+  >({});
+  const [activeCommitFile, setActiveCommitFile] = useState<string | null>(null);
+  const [activeWorkingFile, setActiveWorkingFile] = useState<{
+    path: string;
+    staged: boolean;
+  } | null>(null);
+  const [commitMsg, setCommitMsg] = useState("");
+  const [amendCommit, setAmendCommit] = useState(false);
+  const [pushAfterCommit, setPushAfterCommit] = useState(false);
+  const [resetMenuOpen, setResetMenuOpen] = useState(false);
+
+  const [confirmAction, setConfirmAction] = useState<
+    | null
+    | { kind: "discard"; path: string; statusCode: string }
+    | { kind: "resetHard"; hash: string; subject: string }
+    | { kind: "deleteBranch"; branchName: string; hasRemote: boolean }
+  >(null);
+  const [deleteForce, setDeleteForce] = useState(false);
+  const [deleteRemoteToo, setDeleteRemoteToo] = useState(false);
+
+  const startResize = (
+    key: keyof PanelSizes,
+    axis: "x" | "y",
+    e: React.MouseEvent
+  ) => {
+    e.preventDefault();
+    const startPos = axis === "x" ? e.clientX : e.clientY;
+    const startVal = sizesRef.current[key];
+    const bounds: Record<keyof PanelSizes, [number, number]> = {
+      left: [190, 480],
+      middle: [260, 640],
+      files: [180, 560],
+      graphHeight: [160, 680],
+    };
+    const [min, max] = bounds[key];
+
+    setDraggingKey(key);
+    document.body.style.cursor = axis === "x" ? "col-resize" : "row-resize";
+    document.body.style.userSelect = "none";
+
+    const handleMove = (moveEvent: MouseEvent) => {
+      const curPos = axis === "x" ? moveEvent.clientX : moveEvent.clientY;
+      const nextVal = clamp(startVal + (curPos - startPos), min, max);
+      setSizes((prev) => {
+        const updated = { ...prev, [key]: nextVal };
+        sizesRef.current = updated;
+        return updated;
+      });
+    };
+
+    const handleUp = () => {
+      window.removeEventListener("mousemove", handleMove);
+      window.removeEventListener("mouseup", handleUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      setDraggingKey(null);
+      try {
+        localStorage.setItem(LAYOUT_SIZES_KEY, JSON.stringify(sizesRef.current));
+      } catch {
+        // 忽略存储异常
+      }
+    };
+
+    window.addEventListener("mousemove", handleMove);
+    window.addEventListener("mouseup", handleUp);
+  };
+
+  // 确保切进树形视图且尚未有图谱数据时立即拉取
+  useEffect(() => {
+    if (snapshot) {
+      const st = useRepoStore.getState();
+      if (st.graphCommits.length === 0 && !st.loadingGraph) {
+        void loadCommitGraph();
+      }
+    }
+  }, [snapshot, loadCommitGraph]);
+
+  const localBranches = useMemo(() => {
+    if (!snapshot) return [];
+    return snapshot.branches.filter((b) => !b.isRemoteOnly);
+  }, [snapshot]);
+
+  const localGrouped = useMemo(() => {
+    return ROLE_ORDER.map((role) => ({
+      role,
+      meta: getRoleMeta(role),
+      items: localBranches.filter((b) => b.role === role),
+    })).filter((g) => g.items.length > 0);
+  }, [localBranches]);
+
+  const remotesGrouped = useMemo(() => {
+    if (!snapshot) return [];
+    const byRemote = new Map<string, RemoteBranchInfo[]>();
+    for (const rb of snapshot.remoteBranches ?? []) {
+      const arr = byRemote.get(rb.remoteName) ?? [];
+      arr.push(rb);
+      byRemote.set(rb.remoteName, arr);
+    }
+
+    const remoteMap = new Map<string, string>();
+    for (const r of snapshot.remotes ?? []) {
+      remoteMap.set(r.name, r.url);
+    }
+
+    const keys = Array.from(
+      new Set([...remoteMap.keys(), ...byRemote.keys()])
+    );
+    return keys.map((name) => ({
+      name,
+      url: remoteMap.get(name) ?? "",
+      branches: byRemote.get(name) ?? [],
+    }));
+  }, [snapshot]);
+
+  useEffect(() => {
+    if (selectedCommitDetail && selectedCommitDetail.files.length > 0) {
+      setActiveCommitFile(selectedCommitDetail.files[0].path);
+    } else {
+      setActiveCommitFile(null);
+    }
+    setResetMenuOpen(false);
+  }, [selectedCommitDetail]);
+
+  if (!snapshot) return null;
+
+  const totalDirty =
+    (workingStatus?.staged.length ?? 0) +
+      (workingStatus?.unstaged.length ?? 0) || snapshot.dirtyFiles;
+
+  const toggleGroup = (key: string) => {
+    setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const focusBranchInGraph = (branchObj: BranchInfo) => {
+    setPanelMode("history");
+    void selectBranch(branchObj);
+
+    const st = useRepoStore.getState();
+    if (st.graphScope === "all") {
+      const match = st.graphCommits.find((gc) =>
+        gc.refs.some(
+          (r) => r.name === branchObj.name || r.name === branchObj.shortName
+        )
+      );
+      if (match) {
+        void loadCommitDetail(match.hash);
+      }
+    }
+  };
+
+  const handleOpenChanges = () => {
+    setPanelMode("changes");
+    void loadWorkingStatus();
+  };
+
+  const handleSubmitCommit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!commitMsg.trim() || committing) return;
+    const ok = await commitChangesAction(
+      commitMsg,
+      amendCommit,
+      pushAfterCommit
+    );
+    if (ok) {
+      setCommitMsg("");
+      setAmendCommit(false);
+      setActiveWorkingFile(null);
+    }
+  };
+
+  const handleDiscardItem = (path: string, statusCode: string) => {
+    setConfirmAction({ kind: "discard", path, statusCode });
+  };
+
+  const executeConfirmedAction = async () => {
+    if (!confirmAction) return;
+    const act = confirmAction;
+    setConfirmAction(null);
+    if (act.kind === "discard") {
+      if (act.statusCode === "??") {
+        await discardFilesAction([], [act.path]);
+      } else {
+        await discardFilesAction([act.path], []);
+      }
+    } else if (act.kind === "resetHard") {
+      await resetBranchAction(act.hash, "hard");
+    } else if (act.kind === "deleteBranch") {
+      await deleteBranchAction(act.branchName, deleteForce, deleteRemoteToo);
+    }
+  };
+
+  return (
+    <div className="gbs-stage gbs-tree-stage flex-1 min-h-0 flex bg-[#0B0E14] overflow-hidden">
+      {/* 左栏：工作区 + 本地分支树 + 远程仓库树 */}
+      <aside
+        style={{ width: sizes.left }}
+        className="gbs-glass-pane shrink-0 bg-[#0F141D] flex flex-col overflow-hidden select-none"
+      >
+        <div className="p-2.5 border-b border-[#1E2636]">
+          <button
+            type="button"
+            onClick={handleOpenChanges}
+            className={`w-full px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer ${
+              panelMode === "changes"
+                ? "bg-cyan-500/15 border-cyan-500/50 text-cyan-200"
+                : "bg-[#121721] hover:bg-[#171F2E] border-[#1E2636] text-slate-200"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <FileEdit className="w-4 h-4 text-amber-400" />
+              <span>工作区改动 / 提交</span>
+            </span>
+            {totalDirty > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/35">
+                {totalDirty}
+              </span>
+            )}
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-auto p-2 space-y-3 text-xs">
+          {/* 本地分支树 */}
+          <div className="space-y-1">
+            <div className="px-2 py-1 flex items-center justify-between text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+              <button
+                type="button"
+                onClick={() => toggleGroup("section:local")}
+                className="flex items-center gap-1.5 hover:text-slate-200 cursor-pointer"
+              >
+                {collapsedGroups["section:local"] ? (
+                  <ChevronRight className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+                <FolderGit className="w-3.5 h-3.5 text-emerald-400" />
+                <span>本地分支 ({localBranches.length})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={openCreateBranchModal}
+                className="p-0.5 rounded hover:bg-[#1E2738] text-cyan-400 cursor-pointer"
+                title="新建本地分支"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {!collapsedGroups["section:local"] &&
+              localGrouped.map((group) => {
+                const groupKey = `local:${group.role}`;
+                const collapsed = !!collapsedGroups[groupKey];
+                return (
+                  <div key={groupKey} className="space-y-0.5 pl-1">
+                    <button
+                      type="button"
+                      onClick={() => toggleGroup(groupKey)}
+                      className="w-full px-2 py-1 flex items-center justify-between text-[11px] text-slate-400 hover:text-slate-200 cursor-pointer"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        {collapsed ? (
+                          <ChevronRight className="w-3 h-3" />
+                        ) : (
+                          <ChevronDown className="w-3 h-3" />
+                        )}
+                        <span
+                          className="w-2 h-2 rounded-full"
+                          style={{ backgroundColor: group.meta.accentColor }}
+                        />
+                        <span>{group.meta.label}</span>
+                      </span>
+                      <span className="text-[10px] text-slate-500">
+                        {group.items.length}
+                      </span>
+                    </button>
+
+                    {!collapsed &&
+                      group.items.map((b) => {
+                        const isSelected =
+                          panelMode === "history" &&
+                          selectedBranch?.name === b.name;
+                        const upAhead = b.upstreamAhead ?? 0;
+                        const upBehind = b.upstreamBehind ?? 0;
+
+                        return (
+                          <div
+                            key={b.name}
+                            onClick={() => focusBranchInGraph(b)}
+                            onDoubleClick={() => {
+                              if (!b.isCurrent) void checkoutBranchAction(b.name);
+                            }}
+                            className={`group pl-5 pr-1.5 py-1.5 rounded-md flex items-center justify-between gap-1 cursor-pointer transition-colors ${
+                              isSelected
+                                ? "bg-[#192438] text-cyan-200 border border-cyan-500/35"
+                                : "hover:bg-[#141B29] text-slate-300 border border-transparent"
+                            }`}
+                            title={
+                              b.upstreamName
+                                ? `跟踪 ${b.upstreamName} · 单击定位提交，双击切换`
+                                : "本地分支（未跟踪远端）· 单击定位提交，双击切换"
+                            }
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <GitBranch
+                                className="w-3.5 h-3.5 shrink-0"
+                                style={{ color: group.meta.accentColor }}
+                              />
+                              <span className="font-mono-code truncate">
+                                {b.shortName}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              {upAhead > 0 && (
+                                <span
+                                  className="px-1 rounded bg-emerald-500/15 text-emerald-300 font-mono-code text-[10px]"
+                                  title={`有 ${upAhead} 个提交待推送`}
+                                >
+                                  ↑{upAhead}
+                                </span>
+                              )}
+                              {upBehind > 0 && (
+                                <span
+                                  className="px-1 rounded bg-amber-500/15 text-amber-300 font-mono-code text-[10px]"
+                                  title={`落后远端 ${upBehind} 个提交`}
+                                >
+                                  ↓{upBehind}
+                                </span>
+                              )}
+                              {snapshot.remoteUrl && !b.hasRemote && (
+                                <span className="px-1 rounded bg-amber-500/15 text-amber-300 text-[9px]">
+                                  未推
+                                </span>
+                              )}
+                              {b.isCurrent && (
+                                <span className="px-1 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-bold">
+                                  HEAD
+                                </span>
+                              )}
+
+                              {!b.isCurrent && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void checkoutBranchAction(b.name);
+                                  }}
+                                  className="hidden group-hover:inline-flex p-0.5 rounded hover:bg-[#233047] text-emerald-400 cursor-pointer"
+                                  title="切换到此分支 (Checkout)"
+                                >
+                                  <Check className="w-3 h-3" />
+                                </button>
+                              )}
+                              {!b.isCurrent && !b.isProtected && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setDeleteForce(false);
+                                    setDeleteRemoteToo(false);
+                                    setConfirmAction({
+                                      kind: "deleteBranch",
+                                      branchName: b.name,
+                                      hasRemote: b.hasRemote,
+                                    });
+                                  }}
+                                  className="hidden group-hover:inline-flex p-0.5 rounded hover:bg-rose-500/20 text-rose-400 cursor-pointer"
+                                  title="删除本地分支"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                );
+              })}
+          </div>
+
+          {/* 远程仓库树 */}
+          <div className="space-y-1 pt-2 border-t border-[#1A2130]">
+            <div className="px-2 py-1 flex items-center justify-between text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+              <button
+                type="button"
+                onClick={() => toggleGroup("section:remotes")}
+                className="flex items-center gap-1.5 hover:text-slate-200 cursor-pointer"
+              >
+                {collapsedGroups["section:remotes"] ? (
+                  <ChevronRight className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+                <Globe className="w-3.5 h-3.5 text-sky-400" />
+                <span>远程仓库 ({snapshot.remoteBranches?.length ?? 0})</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={
+                  fetchingRemote ||
+                  !((snapshot.remotes?.length ?? 0) > 0 || Boolean(snapshot.remoteUrl)) ||
+                  isDemoMode
+                }
+                onClick={() => void fetchAllRemote()}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#161D2B] hover:bg-[#1E2738] disabled:opacity-40 border border-[#263147] text-[10px] text-sky-300 normal-case font-medium cursor-pointer"
+                title="执行 git fetch --all --prune 同步远端引用"
+              >
+                <CloudDownload
+                  className={`w-3 h-3 ${fetchingRemote ? "animate-pulse" : ""}`}
+                />
+                <span>Fetch</span>
+              </button>
+            </div>
+
+            {!collapsedGroups["section:remotes"] &&
+              (remotesGrouped.length === 0 ? (
+                <div className="px-4 py-2 text-[11px] text-slate-500">
+                  尚未关联远端仓库
+                </div>
+              ) : (
+                remotesGrouped.map((remote) => {
+                  const rKey = `remote:${remote.name}`;
+                  const collapsed = !!collapsedGroups[rKey];
+                  return (
+                    <div key={rKey} className="space-y-0.5 pl-1">
+                      <button
+                        type="button"
+                        onClick={() => toggleGroup(rKey)}
+                        className="w-full px-2 py-1 flex items-center justify-between text-[11px] text-slate-300 hover:text-white cursor-pointer"
+                        title={remote.url}
+                      >
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          {collapsed ? (
+                            <ChevronRight className="w-3 h-3 shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-3 h-3 shrink-0" />
+                          )}
+                          <Cloud className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                          <span className="font-mono-code font-semibold truncate">
+                            {remote.name}
+                          </span>
+                        </span>
+                        <span className="text-[10px] text-slate-500 shrink-0">
+                          {remote.branches.length}
+                        </span>
+                      </button>
+
+                      {!collapsed &&
+                        remote.branches.map((rb) => {
+                          const isSelected =
+                            panelMode === "history" &&
+                            selectedBranch?.name === rb.name;
+                          const roleMeta = getRoleMeta(rb.role);
+                          return (
+                            <div
+                              key={rb.name}
+                              onClick={() =>
+                                focusBranchInGraph(remoteBranchToBranchInfo(rb))
+                              }
+                              onDoubleClick={() =>
+                                void checkoutBranchAction(rb.name)
+                              }
+                              className={`group pl-6 pr-1.5 py-1.5 rounded-md flex items-center justify-between gap-1 cursor-pointer transition-colors ${
+                                isSelected
+                                  ? "bg-[#192438] text-cyan-200 border border-cyan-500/35"
+                                  : "hover:bg-[#141B29] text-slate-400 hover:text-slate-200 border border-transparent"
+                              }`}
+                              title={`${rb.name} · 单击定位提交，双击检出本地`}
+                            >
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: roleMeta.accentColor }}
+                                />
+                                <span className="font-mono-code truncate">
+                                  {rb.shortName}
+                                </span>
+                              </div>
+
+                              <div className="hidden group-hover:flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openPullModal({
+                                      remote: rb.remoteName,
+                                      branch: rb.shortName,
+                                    });
+                                  }}
+                                  className="px-1.5 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 text-[10px] cursor-pointer"
+                                  title={`打开 Pull 弹窗，从 ${rb.name} 拉取到当前分支`}
+                                >
+                                  拉取
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void triggerMergePreview(
+                                      rb.name,
+                                      snapshot.currentBranch
+                                    );
+                                  }}
+                                  className="px-1.5 py-0.5 rounded bg-[#1E2738] hover:bg-[#2A3750] text-cyan-300 text-[10px] cursor-pointer"
+                                >
+                                  合入
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void checkoutBranchAction(rb.name);
+                                  }}
+                                  className="px-1.5 py-0.5 rounded bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 text-[10px] cursor-pointer"
+                                >
+                                  检出
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  );
+                })
+              ))}
+          </div>
+        </div>
+      </aside>
+
+      <VerticalResizeHandle
+        active={draggingKey === "left"}
+        onMouseDown={(e) => startResize("left", "x", e)}
+      />
+
+      {/* 右侧主区 */}
+      {panelMode === "changes" ? (
+        <div className="gbs-stage gbs-tree-stack flex-1 min-w-0 flex overflow-hidden">
+          <div
+            style={{ width: sizes.middle }}
+            className="gbs-glass-pane shrink-0 bg-[#0B0E14] flex flex-col overflow-hidden"
+          >
+            {/* 已暂存区 */}
+            <div className="flex-1 min-h-0 flex flex-col border-b border-[#1E2636]">
+              <div className="px-3.5 py-2 bg-[#121721] border-b border-[#1E2636] flex items-center justify-between text-xs">
+                <span className="font-medium text-emerald-300">
+                  已暂存的改动 ({workingStatus?.staged.length ?? 0})
+                </span>
+                {(workingStatus?.staged.length ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void unstageFilesAction([], true)}
+                    className="text-[11px] text-slate-400 hover:text-slate-200 cursor-pointer"
+                  >
+                    全部取消暂存
+                  </button>
+                )}
+              </div>
+              <div className="flex-1 overflow-auto divide-y divide-[#141A24] text-xs">
+                {loadingWorkingStatus ? (
+                  <div className="p-6 text-center text-slate-500">
+                    正在扫描工作区...
+                  </div>
+                ) : (workingStatus?.staged.length ?? 0) === 0 ? (
+                  <div className="p-6 text-center text-slate-500">
+                    暂存区为空，请在下方点击「+」或「全部暂存」
+                  </div>
+                ) : (
+                  workingStatus!.staged.map((item) => {
+                    const active =
+                      activeWorkingFile?.path === item.path &&
+                      activeWorkingFile.staged;
+                    return (
+                      <div
+                        key={`staged:${item.path}`}
+                        onClick={() => {
+                          setActiveWorkingFile({ path: item.path, staged: true });
+                          void loadWorkingFileDiff(item.path, true);
+                        }}
+                        className={`group px-3.5 py-2 flex items-center justify-between gap-2 cursor-pointer ${
+                          active ? "bg-[#172336]" : "hover:bg-[#121721]"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono-code text-[10px]">
+                            {item.statusCode}
+                          </span>
+                          <span
+                            className="font-mono-code truncate text-slate-200"
+                            title={item.path}
+                          >
+                            {item.path}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void unstageFilesAction([item.path], false);
+                          }}
+                          className="p-1 rounded hover:bg-[#233047] text-slate-400 hover:text-amber-300 cursor-pointer"
+                          title="取消暂存"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* 未暂存区 */}
+            <div className="flex-1 min-h-0 flex flex-col border-b border-[#1E2636]">
+              <div className="px-3.5 py-2 bg-[#121721] border-b border-[#1E2636] flex items-center justify-between text-xs">
+                <span className="font-medium text-amber-300">
+                  未暂存的改动 ({workingStatus?.unstaged.length ?? 0})
+                </span>
+                {(workingStatus?.unstaged.length ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void stageFilesAction([], true)}
+                    className="text-[11px] text-cyan-300 hover:underline cursor-pointer"
+                  >
+                    全部暂存 (git add -A)
+                  </button>
+                )}
+              </div>
+              <div className="flex-1 overflow-auto divide-y divide-[#141A24] text-xs">
+                {(workingStatus?.unstaged.length ?? 0) === 0 ? (
+                  <div className="p-6 text-center text-slate-500">
+                    工作区干净，没有未暂存文件
+                  </div>
+                ) : (
+                  workingStatus!.unstaged.map((item) => {
+                    const active =
+                      activeWorkingFile?.path === item.path &&
+                      !activeWorkingFile.staged;
+                    return (
+                      <div
+                        key={`unstaged:${item.path}`}
+                        onClick={() => {
+                          setActiveWorkingFile({
+                            path: item.path,
+                            staged: false,
+                          });
+                          void loadWorkingFileDiff(item.path, false);
+                        }}
+                        className={`group px-3.5 py-2 flex items-center justify-between gap-2 cursor-pointer ${
+                          active ? "bg-[#172336]" : "hover:bg-[#121721]"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono-code text-[10px]">
+                            {item.statusCode}
+                          </span>
+                          <span
+                            className="font-mono-code truncate text-slate-200"
+                            title={item.path}
+                          >
+                            {item.path}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDiscardItem(item.path, item.statusCode);
+                            }}
+                            className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 cursor-pointer"
+                            title="丢弃此文件本地改动"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void stageFilesAction([item.path], false);
+                            }}
+                            className="p-1 rounded hover:bg-[#233047] text-slate-400 hover:text-emerald-300 cursor-pointer"
+                            title="暂存此文件"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* Commit 表单区 */}
+            <form
+              onSubmit={handleSubmitCommit}
+              className="p-3.5 bg-[#0F141D] space-y-2.5 text-xs shrink-0"
+            >
+              <textarea
+                rows={3}
+                value={commitMsg}
+                onChange={(e) => setCommitMsg(e.target.value)}
+                placeholder={`输入提交说明到 ${snapshot.currentBranch}`}
+                className="w-full rounded-lg bg-[#0B0E14] border border-[#243044] p-2.5 text-slate-100 focus:outline-none focus:border-cyan-500 resize-none"
+              />
+              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={amendCommit}
+                    onChange={(e) => setAmendCommit(e.target.checked)}
+                    className="accent-cyan-500"
+                  />
+                  <span>修正上次 (--amend)</span>
+                </label>
+
+                {snapshot.remoteUrl && (
+                  <label className="flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={pushAfterCommit}
+                      onChange={(e) => setPushAfterCommit(e.target.checked)}
+                      className="accent-cyan-500"
+                    />
+                    <span>提交后立即 Push</span>
+                  </label>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={
+                  committing ||
+                  !commitMsg.trim() ||
+                  (!amendCommit && (workingStatus?.staged.length ?? 0) === 0)
+                }
+                className="w-full py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 text-slate-950 font-semibold flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {committing ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Send className="w-3.5 h-3.5" />
+                )}
+                <span>提交到 {snapshot.currentBranch}</span>
+              </button>
+            </form>
+          </div>
+
+          <VerticalResizeHandle
+            active={draggingKey === "middle"}
+            onMouseDown={(e) => startResize("middle", "x", e)}
+          />
+
+          <div className="gbs-glass-pane flex-1 min-w-0 flex overflow-hidden">
+            <DiffViewer
+              fileDiff={selectedFileDiff}
+              loading={loadingFileDiff}
+              emptyHint="点击左侧已暂存或未暂存文件，查看当前代码改动 Diff 与完整文件内容"
+            />
+          </div>
+        </div>
+      ) : (
+        /* 经典 SourceTree 右侧上下结构：上全宽 DAG 拓扑图谱表，下 Commit 明细/改动文件/Diff */
+        <div className="gbs-stage gbs-tree-stack flex-1 min-w-0 flex flex-col bg-[#0B0E14] overflow-hidden">
+          <div
+            style={{ height: sizes.graphHeight }}
+            className="gbs-glass-pane shrink-0 flex flex-col min-h-0 overflow-hidden"
+          >
+            <CommitGraphPanel />
+          </div>
+
+          <HorizontalResizeHandle
+            active={draggingKey === "graphHeight"}
+            onMouseDown={(e) => startResize("graphHeight", "y", e)}
+          />
+
+          <div className="gbs-glass-pane flex-1 min-h-0 flex flex-col bg-[#0B0E14] overflow-hidden">
+            {loadingCommitDetail ? (
+              <div className="flex-1 flex items-center justify-center gap-2 text-xs text-slate-400">
+                <Loader2 className="w-5 h-5 animate-spin text-cyan-400" />
+                <span>正在读取提交明细与改动文件...</span>
+              </div>
+            ) : !selectedCommitDetail ? (
+              <div className="flex-1 flex flex-col items-center justify-center gap-2 text-xs text-slate-500">
+                <GitCommitHorizontal className="w-8 h-8 text-slate-600" />
+                <span>请在上方图谱选择一条提交记录，查看改动文件与代码差异</span>
+              </div>
+            ) : (
+              <>
+                <div className="px-4 py-2.5 border-b border-[#1E2636] bg-[#121721] shrink-0">
+                  <div className="flex flex-wrap items-start justify-between gap-2.5">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="text-xs font-semibold text-slate-100 break-words">
+                        {selectedCommitDetail.subject}
+                      </div>
+                      {selectedCommitDetail.body && (
+                        <pre className="text-[11px] text-slate-400 whitespace-pre-wrap font-sans">
+                          {selectedCommitDetail.body}
+                        </pre>
+                      )}
+                      <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-slate-400">
+                        <span>
+                          {selectedCommitDetail.author} &lt;
+                          {selectedCommitDetail.email}&gt;
+                        </span>
+                        <span>{formatDateTime(selectedCommitDetail.timestamp)}</span>
+                        <span className="font-mono-code text-cyan-300">
+                          {selectedCommitDetail.hash.slice(0, 12)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0 relative text-xs">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void revertCommitAction(selectedCommitDetail.hash)
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-200 cursor-pointer whitespace-nowrap"
+                        title="生成反向提交安全撤销此 Commit（不改写历史）"
+                      >
+                        <Undo2 className="w-3.5 h-3.5" />
+                        <span>Revert 撤销</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setResetMenuOpen((v) => !v)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-200 cursor-pointer whitespace-nowrap"
+                        title="将当前分支指针回滚到此节点（操作前自动留存快照）"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Reset</span>
+                      </button>
+
+                      {resetMenuOpen && (
+                        <div className="gbs-popover absolute right-0 top-8 z-30 w-60 rounded-xl border border-[#2B3750] bg-[#161D2B] shadow-2xl p-1.5 space-y-1 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setResetMenuOpen(false);
+                              void resetBranchAction(
+                                selectedCommitDetail.hash,
+                                "soft"
+                              );
+                            }}
+                            className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-[#233047] text-slate-200 cursor-pointer"
+                          >
+                            <div className="font-semibold text-emerald-300">
+                              Soft 回滚 (--soft)
+                            </div>
+                            <div className="text-[10px] text-slate-400">
+                              移动分支指针，保留全部改动在暂存区
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setResetMenuOpen(false);
+                              void resetBranchAction(
+                                selectedCommitDetail.hash,
+                                "mixed"
+                              );
+                            }}
+                            className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-[#233047] text-slate-200 cursor-pointer"
+                          >
+                            <div className="font-semibold text-amber-300">
+                              Mixed 回滚 (--mixed)
+                            </div>
+                            <div className="text-[10px] text-slate-400">
+                              保留文件改动在工作区，清空暂存区
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setResetMenuOpen(false);
+                              setConfirmAction({
+                                kind: "resetHard",
+                                hash: selectedCommitDetail.hash,
+                                subject: selectedCommitDetail.subject,
+                              });
+                            }}
+                            className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-rose-500/20 text-slate-200 cursor-pointer"
+                          >
+                            <div className="font-semibold text-rose-300">
+                              Hard 回滚 (--hard)
+                            </div>
+                            <div className="text-[10px] text-slate-400">
+                              彻底丢弃该节点后的修改（自动存快照）
+                            </div>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 改动文件清单（可拖拽宽） + Diff 查看器 */}
+                <div className="flex-1 min-h-0 flex overflow-hidden">
+                  <div
+                    style={{ width: sizes.files }}
+                    className="shrink-0 bg-[#0F141D] flex flex-col overflow-hidden"
+                  >
+                    <div className="px-3 py-2 border-b border-[#1E2636] text-[11px] font-semibold text-slate-400">
+                      改动文件清单 ({selectedCommitDetail.files.length})
+                    </div>
+                    <div className="flex-1 overflow-auto divide-y divide-[#151B26] text-xs">
+                      {selectedCommitDetail.files.length === 0 ? (
+                        <div className="p-6 text-center text-slate-500">
+                          无文件改动
+                        </div>
+                      ) : (
+                        selectedCommitDetail.files.map((f) => {
+                          const active = activeCommitFile === f.path;
+                          return (
+                            <button
+                              key={f.path}
+                              type="button"
+                              onClick={() => {
+                                setActiveCommitFile(f.path);
+                                void loadCommitFileDiff(
+                                  selectedCommitDetail.hash,
+                                  f.path
+                                );
+                              }}
+                              className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                active
+                                  ? "bg-[#172336] text-slate-100"
+                                  : "hover:bg-[#141B29] text-slate-300"
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className={`w-4 h-4 rounded flex items-center justify-center text-[10px] font-bold shrink-0 ${
+                                    f.status === "A"
+                                      ? "bg-emerald-500/20 text-emerald-300"
+                                      : f.status === "D"
+                                      ? "bg-rose-500/20 text-rose-300"
+                                      : "bg-amber-500/20 text-amber-300"
+                                  }`}
+                                >
+                                  {f.status}
+                                </span>
+                                <span
+                                  className="font-mono-code truncate"
+                                  title={f.path}
+                                >
+                                  {f.path}
+                                </span>
+                              </div>
+                              <span className="font-mono-code text-[10px] shrink-0">
+                                <span className="text-emerald-400">
+                                  +{f.additions}
+                                </span>{" "}
+                                <span className="text-rose-400">
+                                  -{f.deletions}
+                                </span>
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+
+                  <VerticalResizeHandle
+                    active={draggingKey === "files"}
+                    onMouseDown={(e) => startResize("files", "x", e)}
+                  />
+
+                  <DiffViewer
+                    fileDiff={selectedFileDiff}
+                    loading={loadingFileDiff}
+                  />
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 破坏性操作安全确认弹窗 */}
+      {confirmAction && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl border border-[#2B3750] bg-[#121721] shadow-2xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-[#1E2636] flex items-center justify-between">
+              <h4 className="text-sm font-semibold text-rose-200 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-400" />
+                <span>
+                  {confirmAction.kind === "discard"
+                    ? "确认丢弃工作区修改"
+                    : confirmAction.kind === "resetHard"
+                    ? "确认执行 Hard 硬重置"
+                    : "确认删除分支"}
+                </span>
+              </h4>
+              <button
+                onClick={() => setConfirmAction(null)}
+                className="p-1 rounded-lg hover:bg-[#1E2636] text-slate-400 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 text-xs text-slate-300 leading-relaxed">
+              {confirmAction.kind === "discard" && (
+                <p>
+                  确定要{confirmAction.statusCode === "??" ? "永久删除未追踪文件" : "还原并丢弃本地修改"}：
+                  <code className="font-mono-code text-rose-300 block mt-1.5 px-2.5 py-1.5 rounded bg-[#0B0E14] border border-[#1E2636] break-all">
+                    {confirmAction.path}
+                  </code>
+                  <span className="block mt-2 text-amber-300">
+                    注意：工作区尚未提交的改动丢弃后无法找回。
+                  </span>
+                </p>
+              )}
+
+              {confirmAction.kind === "resetHard" && (
+                <p>
+                  确定要将当前工作分支{" "}
+                  <code className="font-mono-code text-cyan-300">
+                    {snapshot.currentBranch}
+                  </code>{" "}
+                  强制回滚（<code className="font-mono-code">--hard</code>）到提交{" "}
+                  <code className="font-mono-code text-rose-300">
+                    {confirmAction.hash.slice(0, 7)}
+                  </code>
+                  ？
+                  <span className="block mt-1.5 text-slate-400 truncate">
+                    {confirmAction.subject}
+                  </span>
+                  <span className="block mt-2 text-amber-300">
+                    注意：工作区和暂存区当前所有未提交改动将被直接覆盖；分支原提交指针会自动留存到历史快照以备回滚。
+                  </span>
+                </p>
+              )}
+
+              {confirmAction.kind === "deleteBranch" && (
+                <div className="space-y-3">
+                  <p>
+                    确定要删除本地分支{" "}
+                    <code className="font-mono-code text-rose-300">
+                      {confirmAction.branchName}
+                    </code>
+                    ？
+                  </p>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={deleteForce}
+                      onChange={(e) => setDeleteForce(e.target.checked)}
+                      className="accent-rose-500"
+                    />
+                    <span>强制删除未合并的提交（git branch -D）</span>
+                  </label>
+                  {confirmAction.hasRemote && snapshot.remoteUrl && (
+                    <label className="flex items-center gap-2 cursor-pointer text-rose-300">
+                      <input
+                        type="checkbox"
+                        checked={deleteRemoteToo}
+                        onChange={(e) => setDeleteRemoteToo(e.target.checked)}
+                        className="accent-rose-500"
+                      />
+                      <span>同时删除远端分支 origin/{confirmAction.branchName}</span>
+                    </label>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3 border-t border-[#1E2636] bg-[#0F141D] flex justify-end gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setConfirmAction(null)}
+                className="px-3.5 py-1.5 rounded-lg bg-[#1A2232] hover:bg-[#242F45] text-slate-300 cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => void executeConfirmedAction()}
+                className="px-4 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white font-semibold cursor-pointer"
+              >
+                确认执行
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

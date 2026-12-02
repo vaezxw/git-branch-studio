@@ -1,0 +1,442 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
+import type {
+  BackupSnapshot,
+  BatchHotfixSyncResult,
+  BatchRepoOpItem,
+  CommitDetail,
+  CommitGraphResponse,
+  CommitItem,
+  CreateMrRequest,
+  FileDiffView,
+  HotfixSyncReport,
+  MergeExecuteResult,
+  MergePreviewResult,
+  MergeRequestInfo,
+  PlatformAccount,
+  PullBranchOptions,
+  PullBranchResult,
+  RebuildTestResult,
+  RemoteMrSyncResult,
+  RepoSnapshot,
+  SaveAccountPayload,
+  ScannedRepoItem,
+  WorkingTreeStatus,
+} from "../types/git";
+
+export function isTauriRuntime(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    "__TAURI_INTERNALS__" in (window as unknown as Record<string, unknown>)
+  );
+}
+
+export async function pickGitRepositoryFolder(): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    throw new Error("当前在纯浏览器预览环境，无法调用本地目录选择器，请使用桌面窗口或下方演示模式。");
+  }
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    title: "选择本地 Git 仓库根目录",
+  });
+  if (typeof selected === "string" && selected.trim()) {
+    return selected;
+  }
+  return null;
+}
+
+export async function openRepository(repoPath: string): Promise<RepoSnapshot> {
+  return invoke<RepoSnapshot>("open_repository", { repoPath });
+}
+
+export async function initWorkflowConfig(repoPath: string): Promise<string> {
+  return invoke<string>("init_workflow_config", { repoPath });
+}
+
+export async function previewMerge(
+  repoPath: string,
+  sourceBranch: string,
+  targetBranch: string
+): Promise<MergePreviewResult> {
+  return invoke<MergePreviewResult>("preview_merge", {
+    repoPath,
+    sourceBranch,
+    targetBranch,
+  });
+}
+
+export async function getBranchCommits(
+  repoPath: string,
+  branch: string,
+  baseBranch?: string,
+  limit = 60
+): Promise<CommitItem[]> {
+  return invoke<CommitItem[]>("get_branch_commits", {
+    repoPath,
+    branch,
+    baseBranch: baseBranch ?? null,
+    limit,
+  });
+}
+
+export async function scanHotfixSync(
+  repoPath: string
+): Promise<HotfixSyncReport[]> {
+  return invoke<HotfixSyncReport[]>("scan_hotfix_sync", { repoPath });
+}
+
+export async function createWorkflowBranch(
+  repoPath: string,
+  branchName: string,
+  baseBranch: string,
+  checkout: boolean,
+  pushToRemote: boolean
+): Promise<void> {
+  return invoke<void>("create_workflow_branch", {
+    repoPath,
+    branchName,
+    baseBranch,
+    checkout,
+    pushToRemote,
+  });
+}
+
+export async function pushBranchToRemote(
+  repoPath: string,
+  branchName: string
+): Promise<void> {
+  return invoke<void>("push_branch_to_remote", {
+    repoPath,
+    branchName,
+  });
+}
+
+export async function fetchRemote(
+  repoPath: string,
+  remoteName?: string | null
+): Promise<string> {
+  return invoke<string>("fetch_remote", {
+    repoPath,
+    remoteName: remoteName ?? null,
+  });
+}
+
+/* ================= Phase 2 IPC 接口 ================= */
+
+export async function executeMerge(
+  repoPath: string,
+  sourceBranch: string,
+  targetBranch: string,
+  noFf: boolean,
+  pushAfter: boolean
+): Promise<MergeExecuteResult> {
+  return invoke<MergeExecuteResult>("execute_merge", {
+    repoPath,
+    sourceBranch,
+    targetBranch,
+    noFf,
+    pushAfter,
+  });
+}
+
+export async function rebuildIntegrationBranch(
+  repoPath: string,
+  targetBranch: string,
+  baseBranch: string,
+  featureBranches: string[],
+  dryRun: boolean,
+  pushForce: boolean
+): Promise<RebuildTestResult> {
+  return invoke<RebuildTestResult>("rebuild_integration_branch", {
+    repoPath,
+    targetBranch,
+    baseBranch,
+    featureBranches,
+    dryRun,
+    pushForce,
+  });
+}
+
+export async function syncHotfixBatch(
+  repoPath: string,
+  hotfixBranch: string,
+  targetBranches: string[],
+  pushAfter: boolean
+): Promise<BatchHotfixSyncResult> {
+  return invoke<BatchHotfixSyncResult>("sync_hotfix_batch", {
+    repoPath,
+    hotfixBranch,
+    targetBranches,
+    pushAfter,
+  });
+}
+
+export async function listBackups(repoPath: string): Promise<BackupSnapshot[]> {
+  return invoke<BackupSnapshot[]>("list_backups", { repoPath });
+}
+
+export async function rollbackBackup(
+  repoPath: string,
+  backupRef: string,
+  targetBranch: string
+): Promise<string> {
+  return invoke<string>("rollback_backup", {
+    repoPath,
+    backupRef,
+    targetBranch,
+  });
+}
+
+export async function listPlatformAccounts(): Promise<PlatformAccount[]> {
+  return invoke<PlatformAccount[]>("list_platform_accounts");
+}
+
+export async function savePlatformAccount(
+  payload: SaveAccountPayload
+): Promise<PlatformAccount> {
+  return invoke<PlatformAccount>("save_platform_account", { payload });
+}
+
+export async function deletePlatformAccount(accountId: string): Promise<void> {
+  return invoke<void>("delete_platform_account", { accountId });
+}
+
+export async function fetchRemoteMrs(
+  repoPath: string
+): Promise<RemoteMrSyncResult> {
+  return invoke<RemoteMrSyncResult>("fetch_remote_mrs", { repoPath });
+}
+
+export async function createRemoteMr(
+  repoPath: string,
+  request: CreateMrRequest
+): Promise<MergeRequestInfo> {
+  return invoke<MergeRequestInfo>("create_remote_mr", { repoPath, request });
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    window.open(url, "_blank", "noopener,noreferrer");
+    return;
+  }
+  return invoke<void>("open_external_url", { url });
+}
+
+export async function subscribeRepoFsChange(
+  handler: (repoPath: string) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<string>("repo-fs-changed", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function subscribeRepoIndexChange(
+  handler: (repoPath: string) => void
+): Promise<UnlistenFn | null> {
+  if (!isTauriRuntime()) return null;
+  return listen<string>("repo-index-changed", (event) => {
+    handler(event.payload);
+  });
+}
+
+/* ================= SourceTree 工作台高频 IPC ================= */
+
+export async function getCommitDetail(
+  repoPath: string,
+  commitHash: string
+): Promise<CommitDetail> {
+  return invoke<CommitDetail>("get_commit_detail", { repoPath, commitHash });
+}
+
+export async function getCommitFileDiff(
+  repoPath: string,
+  commitHash: string,
+  filePath: string
+): Promise<FileDiffView> {
+  return invoke<FileDiffView>("get_commit_file_diff", {
+    repoPath,
+    commitHash,
+    filePath,
+  });
+}
+
+export async function getWorkingTreeStatus(
+  repoPath: string
+): Promise<WorkingTreeStatus> {
+  return invoke<WorkingTreeStatus>("get_working_tree_status", { repoPath });
+}
+
+export async function getWorkingFileDiff(
+  repoPath: string,
+  filePath: string,
+  staged: boolean
+): Promise<FileDiffView> {
+  return invoke<FileDiffView>("get_working_file_diff", {
+    repoPath,
+    filePath,
+    staged,
+  });
+}
+
+export async function stageFiles(
+  repoPath: string,
+  paths: string[],
+  stageAll: boolean
+): Promise<void> {
+  return invoke<void>("stage_files", { repoPath, paths, stageAll });
+}
+
+export async function unstageFiles(
+  repoPath: string,
+  paths: string[],
+  unstageAll: boolean
+): Promise<void> {
+  return invoke<void>("unstage_files", { repoPath, paths, unstageAll });
+}
+
+export async function discardFiles(
+  repoPath: string,
+  trackedPaths: string[],
+  untrackedPaths: string[]
+): Promise<void> {
+  return invoke<void>("discard_files", {
+    repoPath,
+    trackedPaths,
+    untrackedPaths,
+  });
+}
+
+export async function commitChanges(
+  repoPath: string,
+  message: string,
+  amend: boolean,
+  pushAfter: boolean
+): Promise<string> {
+  return invoke<string>("commit_changes", {
+    repoPath,
+    message,
+    amend,
+    pushAfter,
+  });
+}
+
+export async function checkoutBranch(
+  repoPath: string,
+  branchName: string
+): Promise<string> {
+  return invoke<string>("checkout_branch", { repoPath, branchName });
+}
+
+export async function pullBranch(
+  repoPath: string,
+  options: PullBranchOptions
+): Promise<PullBranchResult> {
+  return invoke<PullBranchResult>("pull_branch", { repoPath, options });
+}
+
+export async function revertCommit(
+  repoPath: string,
+  commitHash: string
+): Promise<string> {
+  return invoke<string>("revert_commit", { repoPath, commitHash });
+}
+
+export async function resetBranchToCommit(
+  repoPath: string,
+  commitHash: string,
+  mode: "soft" | "mixed" | "hard"
+): Promise<string> {
+  return invoke<string>("reset_branch_to_commit", {
+    repoPath,
+    commitHash,
+    mode,
+  });
+}
+
+export async function deleteBranch(
+  repoPath: string,
+  branchName: string,
+  force: boolean,
+  deleteRemote: boolean
+): Promise<string> {
+  return invoke<string>("delete_branch", {
+    repoPath,
+    branchName,
+    force,
+    deleteRemote,
+  });
+}
+
+/* ================= 多仓库管理 IPC ================= */
+
+export async function pickDirectoryFolder(
+  title = "选择目录"
+): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    throw new Error("当前在纯浏览器预览环境，无法调用本地目录选择器。");
+  }
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    title,
+  });
+  if (typeof selected === "string" && selected.trim()) {
+    return selected;
+  }
+  return null;
+}
+
+export async function unwatchRepository(repoPath: string): Promise<void> {
+  return invoke<void>("unwatch_repository", { repoPath });
+}
+
+export async function scanGitRepositories(
+  rootDir: string,
+  maxDepth = 2
+): Promise<ScannedRepoItem[]> {
+  return invoke<ScannedRepoItem[]>("scan_git_repositories", {
+    rootDir,
+    maxDepth,
+  });
+}
+
+export async function batchFetchRepositories(
+  repoPaths: string[]
+): Promise<BatchRepoOpItem[]> {
+  return invoke<BatchRepoOpItem[]>("batch_fetch_repositories", { repoPaths });
+}
+
+export async function batchCreateBranch(
+  repoPaths: string[],
+  branchName: string,
+  baseBranchOverride: string | null,
+  checkout: boolean,
+  pushToRemote: boolean
+): Promise<BatchRepoOpItem[]> {
+  return invoke<BatchRepoOpItem[]>("batch_create_branch", {
+    repoPaths,
+    branchName,
+    baseBranchOverride,
+    checkout,
+    pushToRemote,
+  });
+}
+
+export async function getCommitGraph(
+  repoPath: string,
+  branchFilter: string | null,
+  includeRemotes: boolean,
+  sortMode: "date" | "topo",
+  limit = 150
+): Promise<CommitGraphResponse> {
+  return invoke<CommitGraphResponse>("get_commit_graph", {
+    repoPath,
+    branchFilter,
+    includeRemotes,
+    sortMode,
+    limit,
+  });
+}
