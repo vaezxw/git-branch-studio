@@ -6,8 +6,12 @@ interface MarkdownPreviewProps {
   className?: string;
 }
 
-/** 行内 Markdown 安全渲染（加粗、斜体、行内代码、安全外链） */
-function renderInline(text: string, keyPrefix: string): ReactNode[] {
+/** 行内 Markdown 安全渲染（加粗、斜体、行内代码、安全外链，支持嵌套反引号与斜体） */
+function renderInline(
+  text: string,
+  keyPrefix: string,
+  depth = 0
+): ReactNode[] {
   const nodes: ReactNode[] = [];
   // 依次匹配：`code` | [label](url) | **bold** | __bold__ | *italic*
   const tokenRegex =
@@ -50,19 +54,19 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
     } else if (match[5] && match[6]) {
       nodes.push(
         <strong key={tokenKey} className="font-semibold text-slate-100">
-          {match[6]}
+          {depth < 2 ? renderInline(match[6], `${tokenKey}-b`, depth + 1) : match[6]}
         </strong>
       );
     } else if (match[7] && match[8]) {
       nodes.push(
         <strong key={tokenKey} className="font-semibold text-slate-100">
-          {match[8]}
+          {depth < 2 ? renderInline(match[8], `${tokenKey}-b2`, depth + 1) : match[8]}
         </strong>
       );
     } else if (match[9] && match[10]) {
       nodes.push(
         <em key={tokenKey} className="italic text-slate-200">
-          {match[10]}
+          {depth < 2 ? renderInline(match[10], `${tokenKey}-i`, depth + 1) : match[10]}
         </em>
       );
     }

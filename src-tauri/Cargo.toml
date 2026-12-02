@@ -1,6 +1,6 @@
 [package]
 name = "git-branch-studio"
-version = "0.3.2"
+version = "0.3.3"
 description = "面向研发流程的 Git 分支治理工作台"
 authors = ["Git Branch Studio"]
 edition = "2021"

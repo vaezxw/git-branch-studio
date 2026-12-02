@@ -202,7 +202,7 @@ export function UninstallModal() {
               )}
 
               {/* 清理选项 */}
-              <label className="rounded-xl border border-[#1E2636] bg-[#141A26]/70 px-3.5 py-2.5 flex items-start gap-2.5 cursor-pointer hover:border-[#2C3952]">
+              <label className="gbs-glass-inset rounded-xl border border-[#1E2636] bg-[#141A26]/70 px-3.5 py-2.5 flex items-start gap-2.5 cursor-pointer hover:border-[#2C3952]">
                 <input
                   type="checkbox"
                   checked={clearUserData}
@@ -275,7 +275,7 @@ export function UninstallModal() {
               type="button"
               disabled={loadingInfo || executing || needsConfirmMatch}
               onClick={() => void handleExecuteUninstall()}
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white font-semibold cursor-pointer shadow-sm"
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-55 text-white font-semibold cursor-pointer disabled:cursor-not-allowed shadow-sm"
             >
               {executing ? (
                 <>
@@ -294,7 +294,7 @@ export function UninstallModal() {
               type="button"
               disabled={loadingInfo || executing || !clearUserData}
               onClick={() => void handleExecuteUninstall()}
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-white font-semibold cursor-pointer shadow-sm"
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-55 text-white font-semibold cursor-pointer disabled:cursor-not-allowed shadow-sm"
             >
               {executing ? (
                 <>

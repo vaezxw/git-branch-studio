@@ -137,7 +137,7 @@ const MODE_OPTIONS: Array<{
   },
   {
     id: "liquid-glass",
-    label: "iOS 27 液态玻璃",
+    label: "液态玻璃",
     desc: "通透光影折射 · 镜面磨砂悬浮质感",
     renderIcon: (active) => <LiquidGlassThemeIcon active={active} />,
   },

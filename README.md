@@ -15,8 +15,8 @@
 <table>
   <tr>
     <td width="50%">
-      <p align="center"><strong>欢迎首页（iOS 27 液态玻璃风格）</strong></p>
-      <img src="./docs/images/01-home-liquid-glass.png" alt="欢迎首页 - iOS 27 液态玻璃风格" />
+      <p align="center"><strong>欢迎首页（液态玻璃风格）</strong></p>
+      <img src="./docs/images/01-home-liquid-glass.png" alt="欢迎首页 - 液态玻璃风格" />
     </td>
     <td width="50%">
       <p align="center"><strong>树形工作台 &amp; 多分支 DAG 图谱（深色主题）</strong></p>
@@ -79,7 +79,7 @@
 ### 5. 双平台协同、实时监听、个性外观与自动更新
 - **GitLab（含内网自建 + 跳过自签名 TLS）+ GitHub**：Token 加密存储于操作系统凭据管理器（Windows Credential Manager），在泳道节点卡片显示开放中的 MR/PR 与 CI 状态，并支持推送后一键创建 MR/PR。
 - **`.git` 文件系统监听**：独立监听每个打开仓库的 `.git/HEAD`、`refs/`、`packed-refs`、`.git/index` 与 `.git-workflow.json`，外部终端执行命令后客户端自动同步刷新。
-- **多模式主题与自定义主题色**：内置 **浅色、深色、跟随系统、iOS 27 液态玻璃风格（Liquid Glass）** 四套外观与专有切换图标，支持预设/任意 HEX 自定义强调色。
+- **多模式主题与自定义主题色**：内置 **浅色、深色、跟随系统、液态玻璃（Liquid Glass）** 四套外观与专有切换图标，支持预设/任意 HEX 自定义强调色与动态主题色 Logo。
 - **内置安全检查更新与一键卸载**：
   - 集成 `tauri-plugin-updater` 与 `tauri-plugin-process`，基于 Ed25519 数字签名与 GitHub Releases `latest.json` 清单自动检查新版，支持 Markdown 富文本更新说明预览与一键下载重启升级；
   - 顶栏提供 **一键卸载客户端** 入口，自动识别 NSIS / MSI 安装包并释放主进程文件锁拉起系统卸载向导，支持按需同步清理本地缓存配置与系统凭据（绝不删改本地 Git 源码目录）。
@@ -111,7 +111,7 @@ git-branch-studio/
 │   ├── types/git.ts                  # 前后端共享数据契约
 │   ├── stores/
 │   │   ├── useRepoStore.ts           # 多仓 Session Map 状态管理与本地摘要缓存
-│   │   ├── useThemeStore.ts          # 四模外观（含 iOS 27 液态玻璃）与自定义主题色引擎
+│   │   ├── useThemeStore.ts          # 四模外观（含液态玻璃）与自定义主题色引擎
 │   │   └── useUpdateStore.ts         # GitHub Releases 自动检测更新与安装状态管理
 │   ├── mocks/demoRepo.ts             # 纯浏览器演示模式只读数据
 │   ├── utils/

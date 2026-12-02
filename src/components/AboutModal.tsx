@@ -130,7 +130,7 @@ export function AboutModal() {
           </div>
 
           {/* 作者与联系方式 */}
-          <div className="rounded-xl border border-[#1E2636] bg-[#121721]/60 p-3.5 space-y-2.5">
+          <div className="gbs-glass-inset rounded-xl border border-[#1E2636] bg-[#121721]/60 p-3.5 space-y-2.5">
             <div className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
               <User className="w-3.5 h-3.5 text-cyan-400" />
               <span>作者与联系渠道</span>
@@ -210,7 +210,7 @@ export function AboutModal() {
                     "已复制最新安装包下载地址到剪贴板"
                   )
                 }
-                className="px-3 py-2 rounded-lg bg-[#0B0E14]/80 hover:bg-[#141B29] border border-cyan-500/35 text-slate-100 flex items-center justify-center gap-1.5 font-medium cursor-pointer"
+                className="gbs-glass-inset px-3 py-2 rounded-lg bg-[#0B0E14]/80 hover:bg-[#141B29] border border-cyan-500/35 text-slate-100 flex items-center justify-center gap-1.5 font-medium cursor-pointer"
               >
                 {copiedType === "link" ? (
                   <>

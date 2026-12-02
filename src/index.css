@@ -106,7 +106,7 @@ button:not(:disabled):active {
 }
 
 /* ================================================================
- * 浅色模式 (Light) 与 iOS 27 液态玻璃模式 (Liquid Glass) 共有可读色阶
+ * 浅色模式 (Light) 与 液态玻璃模式 (Liquid Glass) 共有可读色阶
  * ================================================================ */
 
 :root[data-theme="light"],
@@ -120,15 +120,19 @@ button:not(:disabled):active {
   --color-slate-600: #94a3b8;
 
   /* 语义状态标签在浅色/玻璃底下的高对比深邃色 */
+  --color-emerald-100: #064e3b;
   --color-emerald-200: #065f46;
   --color-emerald-300: #047857;
   --color-emerald-400: #059669;
+  --color-amber-100: #78350f;
   --color-amber-200: #92400e;
   --color-amber-300: #b45309;
   --color-amber-400: #d97706;
+  --color-rose-100: #881337;
   --color-rose-200: #9f1239;
   --color-rose-300: #be123c;
   --color-rose-400: #e11d48;
+  --color-sky-100: #0c4a6e;
   --color-sky-200: #075985;
   --color-sky-300: #0369a1;
   --color-sky-400: #0284c7;
@@ -136,10 +140,13 @@ button:not(:disabled):active {
   --color-violet-200: #5b21b6;
   --color-violet-300: #6d28d9;
   --color-violet-400: #7c3aed;
+  --color-indigo-100: #312e81;
   --color-indigo-200: #3730a3;
   --color-indigo-300: #4338ca;
+  --color-blue-100: #1e3a8a;
   --color-blue-200: #1e40af;
   --color-blue-300: #1d4ed8;
+  --color-orange-100: #7c2d12;
   --color-orange-200: #9a3412;
   --color-orange-300: #c2410c;
 }
@@ -168,8 +175,20 @@ button:not(:disabled):active {
 :root[data-theme="liquid-glass"] [style*="background-color"] .text-white,
 :root[data-theme="light"] .bg-emerald-500 .text-white,
 :root[data-theme="liquid-glass"] .bg-emerald-500 .text-white,
+:root[data-theme="light"] .bg-emerald-600.text-white,
+:root[data-theme="liquid-glass"] .bg-emerald-600.text-white,
 :root[data-theme="light"] .bg-rose-500.text-white,
-:root[data-theme="liquid-glass"] .bg-rose-500.text-white {
+:root[data-theme="liquid-glass"] .bg-rose-500.text-white,
+:root[data-theme="light"] .bg-rose-600.text-white,
+:root[data-theme="liquid-glass"] .bg-rose-600.text-white,
+:root[data-theme="light"] .bg-amber-500.text-white,
+:root[data-theme="liquid-glass"] .bg-amber-500.text-white,
+:root[data-theme="light"] .bg-amber-600.text-white,
+:root[data-theme="liquid-glass"] .bg-amber-600.text-white,
+:root[data-theme="light"] .bg-violet-500.text-white,
+:root[data-theme="liquid-glass"] .bg-violet-500.text-white,
+:root[data-theme="light"] .hover\:bg-rose-500:hover.text-white,
+:root[data-theme="liquid-glass"] .hover\:bg-rose-500:hover.text-white {
   color: #ffffff;
 }
 
@@ -230,6 +249,7 @@ button:not(:disabled):active {
 :root[data-theme="light"] .bg-\[\#0B0E14\],
 :root[data-theme="light"] .bg-\[\#0B0E14\]\/60,
 :root[data-theme="light"] .bg-\[\#0B0E14\]\/70,
+:root[data-theme="light"] .bg-\[\#0B0E14\]\/80,
 :root[data-theme="light"] .bg-\[\#0B0E14\]\/90,
 :root[data-theme="light"] .bg-\[\#090C11\],
 :root[data-theme="light"] .bg-\[\#0D1118\] {
@@ -247,12 +267,17 @@ button:not(:disabled):active {
 :root[data-theme="light"] .bg-\[\#111827\],
 :root[data-theme="light"] .bg-\[\#111827\]\/70,
 :root[data-theme="light"] .bg-\[\#121721\],
+:root[data-theme="light"] .bg-\[\#121721\]\/60,
+:root[data-theme="light"] .bg-\[\#121721\]\/70,
+:root[data-theme="light"] .bg-\[\#121721\]\/80,
 :root[data-theme="light"] .bg-\[\#121721\]\/92 {
   background-color: #ffffff;
 }
 
 :root[data-theme="light"] .bg-\[\#141B29\],
+:root[data-theme="light"] .bg-\[\#141B29\]\/70,
 :root[data-theme="light"] .bg-\[\#141A26\],
+:root[data-theme="light"] .bg-\[\#141A26\]\/70,
 :root[data-theme="light"] .bg-\[\#101622\],
 :root[data-theme="light"] .bg-\[\#131924\],
 :root[data-theme="light"] .bg-\[\#131C2B\] {
@@ -350,7 +375,7 @@ button:not(:disabled):active {
 }
 
 /* ================================================================
- * iOS 27 液态玻璃风格 (Liquid Glass) — 三层空间景深与折射材质体系
+ * 液态玻璃风格 (Liquid Glass) — 三层空间景深与折射材质体系
  * 层级0：饱含极光景深色彩与微妙微光肌理的桌面壁纸舞台 (.gbs-liquid-mesh)
  * 层级1：高透亮悬浮玻璃工作板块 (.gbs-glass-pane / .gbs-swimlane-band)
  * 层级2：高光立体晶莹卡片与浮层 (.gbs-branch-card / .gbs-popover / .gbs-glass-inset)
@@ -375,6 +400,7 @@ button:not(:disabled):active {
 :root[data-theme="liquid-glass"] .bg-\[\#0B0E14\],
 :root[data-theme="liquid-glass"] .bg-\[\#0B0E14\]\/60,
 :root[data-theme="liquid-glass"] .bg-\[\#0B0E14\]\/70,
+:root[data-theme="liquid-glass"] .bg-\[\#0B0E14\]\/80,
 :root[data-theme="liquid-glass"] .bg-\[\#0B0E14\]\/90,
 :root[data-theme="liquid-glass"] .bg-\[\#090C11\],
 :root[data-theme="liquid-glass"] .bg-\[\#0D1118\] {
@@ -393,6 +419,9 @@ button:not(:disabled):active {
 :root[data-theme="liquid-glass"] .bg-\[\#111827\],
 :root[data-theme="liquid-glass"] .bg-\[\#111827\]\/70,
 :root[data-theme="liquid-glass"] .bg-\[\#121721\],
+:root[data-theme="liquid-glass"] .bg-\[\#121721\]\/60,
+:root[data-theme="liquid-glass"] .bg-\[\#121721\]\/70,
+:root[data-theme="liquid-glass"] .bg-\[\#121721\]\/80,
 :root[data-theme="liquid-glass"] .bg-\[\#121721\]\/92 {
   background: linear-gradient(
     152deg,
@@ -425,7 +454,9 @@ button:not(:disabled):active {
 }
 
 :root[data-theme="liquid-glass"] .bg-\[\#141B29\],
+:root[data-theme="liquid-glass"] .bg-\[\#141B29\]\/70,
 :root[data-theme="liquid-glass"] .bg-\[\#141A26\],
+:root[data-theme="liquid-glass"] .bg-\[\#141A26\]\/70,
 :root[data-theme="liquid-glass"] .bg-\[\#101622\],
 :root[data-theme="liquid-glass"] .bg-\[\#131924\],
 :root[data-theme="liquid-glass"] .bg-\[\#131C2B\] {

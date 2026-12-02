@@ -258,7 +258,7 @@ export function UpdateModal() {
                     {olderEntries.map((entry) => (
                       <div
                         key={entry.version}
-                        className="rounded-lg border border-[#1E2636] bg-[#121721]/60 p-2.5 space-y-1.5"
+                        className="gbs-glass-inset rounded-lg border border-[#1E2636] bg-[#121721]/60 p-2.5 space-y-1.5"
                       >
                         <div className="flex items-center justify-between text-[11px]">
                           <span className="font-mono-code font-semibold text-cyan-300">
