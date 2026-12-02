@@ -303,6 +303,21 @@ pub fn remove_account(app: &AppHandle, account_id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 卸载或重置客户端时清除全部平台账号与系统凭据管理器 Token
+pub fn clear_all_accounts(app: &AppHandle) -> Result<usize, String> {
+    let accounts = load_accounts(app).unwrap_or_default();
+    let count = accounts.len();
+    for acc in &accounts {
+        delete_token(&acc.id);
+    }
+    if let Ok(path) = accounts_file_path(app) {
+        if path.exists() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    Ok(count)
+}
+
 pub fn match_account_for_remote<'a>(
     accounts: &'a [PlatformAccount],
     remote_identity: &RemoteRepoIdentity,

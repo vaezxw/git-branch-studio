@@ -20,8 +20,10 @@ import type {
   RebuildTestResult,
   RemoteMrSyncResult,
   RepoSnapshot,
+  RepoSummaryItem,
   SaveAccountPayload,
   ScannedRepoItem,
+  UninstallInfo,
   WorkingTreeStatus,
 } from "../types/git";
 
@@ -439,4 +441,20 @@ export async function getCommitGraph(
     sortMode,
     limit,
   });
+}
+
+export async function getRepoSummaries(
+  repoPaths: string[]
+): Promise<RepoSummaryItem[]> {
+  return invoke<RepoSummaryItem[]>("get_repo_summaries", { repoPaths });
+}
+
+export async function getUninstallInfo(): Promise<UninstallInfo> {
+  return invoke<UninstallInfo>("get_uninstall_info");
+}
+
+export async function uninstallClient(
+  clearUserData: boolean
+): Promise<string> {
+  return invoke<string>("uninstall_client", { clearUserData });
 }

@@ -339,3 +339,26 @@ export interface PullBranchResult {
   hasConflicts: boolean;
   conflictFiles: string[];
 }
+
+export interface RepoSummaryItem {
+  repoPath: string;
+  repoName: string;
+  currentBranch: string;
+  dirtyFiles: number;
+  platformType: string;
+  missingHotfixCount: number;
+  status: "ok" | "timeout" | "error";
+  errorMessage: string | null;
+  updatedAt: number;
+}
+
+export interface UninstallInfo {
+  supported: boolean;
+  installerType: "nsis" | "msi" | "dev" | "portable" | "unsupported" | string;
+  uninstallerPath: string | null;
+  msiProductCode: string | null;
+  exePath: string;
+  dataDir: string | null;
+  accountCount: number;
+  message: string;
+}

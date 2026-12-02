@@ -30,6 +30,9 @@ export function MultiRepoOverview() {
   const {
     managedRepoPaths,
     sessions,
+    repoSummaries,
+    loadingSummaryPaths,
+    summariesRefreshing,
     repoGroups,
     scannedCandidates,
     scanningDir,
@@ -41,7 +44,9 @@ export function MultiRepoOverview() {
     scanDirectoryForRepos,
     clearScannedCandidates,
     addReposToWorkspace,
+    loadRepoSummaries,
     removeManagedRepo,
+    removeManagedReposBatch,
     createRepoGroup,
     deleteRepoGroup,
     toggleRepoInGroup,
@@ -66,6 +71,9 @@ export function MultiRepoOverview() {
   const [batchCheckout, setBatchCheckout] = useState(true);
   const [batchPush, setBatchPush] = useState(false);
 
+  const [batchDeleteModalOpen, setBatchDeleteModalOpen] = useState(false);
+  const [batchDeleting, setBatchDeleting] = useState(false);
+
   const displayedPaths = useMemo(() => {
     const base =
       activeGroupId === "__all__"
@@ -76,18 +84,21 @@ export function MultiRepoOverview() {
     return base.filter(
       (p) =>
         p.toLowerCase().includes(q) ||
-        (sessions[p]?.snapshot.repoName.toLowerCase().includes(q) ?? false)
+        (sessions[p]?.snapshot.repoName.toLowerCase().includes(q) ?? false) ||
+        (repoSummaries[p]?.repoName.toLowerCase().includes(q) ?? false)
     );
-  }, [managedRepoPaths, repoGroups, activeGroupId, searchQuery, sessions]);
+  }, [managedRepoPaths, repoGroups, activeGroupId, searchQuery, sessions, repoSummaries]);
 
-  // 自动在后台补充未加载过的纳管仓库摘要状态
+  // 自动在后台用轻量并发摘要接口增量校准未核验仓库（已有本地缓存时 0ms 先直接显示，绝不重型打开全部分支和图谱）
   useEffect(() => {
-    for (const path of displayedPaths) {
-      if (!sessions[path] && !path.startsWith("demo://")) {
-        void openRepo(path, false, false);
-      }
+    const currentSessions = useRepoStore.getState().sessions;
+    const toVerify = displayedPaths.filter(
+      (p) => !currentSessions[p] && !p.startsWith("demo://")
+    );
+    if (toVerify.length > 0) {
+      void loadRepoSummaries(toVerify, false);
     }
-  }, [displayedPaths, sessions, openRepo]);
+  }, [displayedPaths, loadRepoSummaries]);
 
   // 默认勾选当前视图中的全选变化保持干净
   useEffect(() => {
@@ -318,7 +329,22 @@ export function MultiRepoOverview() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <button
+              type="button"
+              disabled={summariesRefreshing || displayedPaths.length === 0}
+              onClick={() => void loadRepoSummaries(displayedPaths, true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#161D2B] hover:bg-[#1E2738] disabled:opacity-40 border border-[#263147] text-slate-300 cursor-pointer"
+              title="重新扫描当前列表中所有仓库的分支、未提交改动与 Hotfix 缺口"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-cyan-400 ${
+                  summariesRefreshing ? "animate-spin" : ""
+                }`}
+              />
+              <span>{summariesRefreshing ? "校准中..." : "刷新状态"}</span>
+            </button>
+
             <button
               type="button"
               disabled={batchRunning || selectedPaths.size === 0}
@@ -344,6 +370,17 @@ export function MultiRepoOverview() {
             >
               <GitBranchPlus className="w-3.5 h-3.5" />
               <span>联动建同名分支 ({selectedPaths.size})</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={batchRunning || selectedPaths.size === 0}
+              onClick={() => setBatchDeleteModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 disabled:opacity-40 border border-rose-500/35 text-rose-200 font-medium cursor-pointer"
+              title="批量将选中仓库从客户端列表与缓存中移出（不删磁盘目录）"
+            >
+              <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+              <span>批量移除 ({selectedPaths.size})</span>
             </button>
           </div>
         </div>
@@ -429,12 +466,29 @@ export function MultiRepoOverview() {
                   {displayedPaths.map((path) => {
                     const session = sessions[path];
                     const snap = session?.snapshot;
-                    const missingCount =
-                      session?.hotfixReports.reduce(
-                        (sum, r) =>
-                          sum + r.targets.filter((t) => t.missingCount > 0).length,
-                        0
-                      ) ?? 0;
+                    const summary = repoSummaries[path];
+                    const isLoadingRow =
+                      (session?.loadingRepo && !snap) ||
+                      Boolean(loadingSummaryPaths[path]);
+
+                    const displayName =
+                      snap?.repoName ?? summary?.repoName ?? basename(path);
+                    const platformType =
+                      snap?.platformType ?? summary?.platformType;
+                    const currentBranch =
+                      snap?.currentBranch ?? summary?.currentBranch;
+                    const dirtyFiles = snap ? snap.dirtyFiles : summary?.dirtyFiles;
+                    const missingCount = session
+                      ? session.hotfixReports.reduce(
+                          (sum, r) =>
+                            sum + r.targets.filter((t) => t.missingCount > 0).length,
+                          0
+                        )
+                      : summary?.missingHotfixCount;
+
+                    const hasCachedOrLive = Boolean(snap || summary);
+                    const isTimeout = !snap && summary?.status === "timeout";
+                    const isError = !snap && summary?.status === "error";
 
                     return (
                       <tr
@@ -458,12 +512,18 @@ export function MultiRepoOverview() {
                           >
                             <div className="flex items-center gap-2">
                               <span className="font-semibold text-slate-100 group-hover:text-cyan-300 transition-colors">
-                                {snap?.repoName ?? basename(path)}
+                                {displayName}
                               </span>
-                              {snap && (
+                              {platformType && (
                                 <span className="px-1.5 py-0.2 rounded bg-[#0B0E14] border border-[#232D42] text-[10px] text-slate-400">
-                                  {snap.platformType}
+                                  {platformType}
                                 </span>
+                              )}
+                              {isLoadingRow && hasCachedOrLive && (
+                                <Loader2
+                                  className="w-3 h-3 animate-spin text-cyan-400/70"
+                                  aria-label="后台校准中"
+                                />
                               )}
                             </div>
                             <div className="font-mono-code text-[11px] text-slate-500 truncate max-w-[300px]">
@@ -473,15 +533,15 @@ export function MultiRepoOverview() {
                         </td>
 
                         <td className="py-3 px-3">
-                          {session?.loadingRepo && !snap ? (
+                          {isLoadingRow && !currentBranch ? (
                             <span className="inline-flex items-center gap-1 text-slate-500">
                               <Loader2 className="w-3 h-3 animate-spin" />
-                              解析中
+                              检测中
                             </span>
-                          ) : snap ? (
+                          ) : currentBranch ? (
                             <span className="inline-flex items-center gap-1.5 font-mono-code text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-2 py-0.5 rounded">
                               <GitBranch className="w-3 h-3" />
-                              {snap.currentBranch}
+                              {currentBranch}
                             </span>
                           ) : (
                             <span className="text-slate-500">-</span>
@@ -489,22 +549,42 @@ export function MultiRepoOverview() {
                         </td>
 
                         <td className="py-3 px-3">
-                          {snap ? (
-                            snap.dirtyFiles > 0 ? (
+                          {isTimeout ? (
+                            <span
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[11px]"
+                              title={summary?.errorMessage ?? "状态扫描超时"}
+                            >
+                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                              扫描超时
+                            </span>
+                          ) : isError ? (
+                            <span
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/35 text-rose-300 text-[11px]"
+                              title={summary?.errorMessage ?? "仓库目录异常"}
+                            >
+                              <AlertCircle className="w-3 h-3 shrink-0" />
+                              目录异常
+                            </span>
+                          ) : typeof dirtyFiles === "number" ? (
+                            dirtyFiles > 0 ? (
                               <span className="inline-flex items-center gap-1 text-amber-300">
                                 <AlertTriangle className="w-3.5 h-3.5" />
-                                {snap.dirtyFiles} 项未提交
+                                {dirtyFiles} 项未提交
                               </span>
                             ) : (
                               <span className="text-slate-500">干净</span>
                             )
+                          ) : isLoadingRow ? (
+                            <span className="text-slate-500 text-[11px]">检测中...</span>
                           ) : (
                             "-"
                           )}
                         </td>
 
                         <td className="py-3 px-3">
-                          {snap ? (
+                          {isTimeout || isError ? (
+                            <span className="text-slate-500">-</span>
+                          ) : typeof missingCount === "number" ? (
                             missingCount > 0 ? (
                               <span className="px-2 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/35">
                                 {missingCount} 处漏合
@@ -575,11 +655,21 @@ export function MultiRepoOverview() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => void openRepo(path, true, false)}
+                              onClick={() => {
+                                if (session) {
+                                  void openRepo(path, true, false);
+                                } else {
+                                  void loadRepoSummaries([path], true);
+                                }
+                              }}
                               className="p-1.5 rounded-md bg-[#161D2B] hover:bg-[#1E2738] border border-[#263147] text-slate-300 cursor-pointer"
                               title="刷新此仓库状态"
                             >
-                              <RefreshCw className="w-3 h-3" />
+                              <RefreshCw
+                                className={`w-3 h-3 ${
+                                  isLoadingRow ? "animate-spin text-cyan-400" : ""
+                                }`}
+                              />
                             </button>
                             <button
                               type="button"
@@ -808,6 +898,88 @@ export function MultiRepoOverview() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* 批量移除纳管仓库二次确认弹窗 */}
+      {batchDeleteModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="gbs-popover w-full max-w-md rounded-2xl border border-[#2B354B] bg-[#121721] shadow-2xl overflow-hidden flex flex-col">
+            <div className="px-5 py-4 border-b border-[#1E2636] flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Trash2 className="w-4 h-4 text-rose-400" />
+                <h3 className="text-sm font-semibold text-slate-100">
+                  确认批量移除 {selectedPaths.size} 个仓库
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={batchDeleting}
+                onClick={() => setBatchDeleteModalOpen(false)}
+                className="p-1 rounded-lg hover:bg-[#1E2636] text-slate-400 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3 text-xs">
+              <p className="text-slate-300 leading-relaxed">
+                即将从 Git Branch Studio 的纳管清单、自定义分组与本地缓存中移除以下{" "}
+                <span className="font-semibold text-rose-300">{selectedPaths.size}</span>{" "}
+                个仓库（若当前已在顶部标签页打开也将同步关闭）：
+              </p>
+
+              <div className="gbs-glass-inset rounded-xl border border-[#1E2636] bg-[#0B0E14] p-2.5 max-h-44 overflow-auto space-y-1 font-mono-code text-[11px] text-slate-400">
+                {Array.from(selectedPaths).map((p) => (
+                  <div key={p} className="truncate flex items-center justify-between gap-2 px-1">
+                    <span className="text-slate-200 font-semibold truncate">
+                      {sessions[p]?.snapshot.repoName ??
+                        repoSummaries[p]?.repoName ??
+                        basename(p)}
+                    </span>
+                    <span className="text-slate-500 truncate">{p}</span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-[11px] text-emerald-200">
+                安全提示：仅移除客户端纳管记录，绝不会删除或修改硬盘上的任何项目源码文件。
+              </div>
+            </div>
+
+            <div className="px-5 py-3 border-t border-[#1E2636] bg-[#0F141D] flex justify-end gap-2 text-xs">
+              <button
+                type="button"
+                disabled={batchDeleting}
+                onClick={() => setBatchDeleteModalOpen(false)}
+                className="px-3.5 py-1.5 rounded-lg bg-[#1A2232] text-slate-300 cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={batchDeleting}
+                onClick={async () => {
+                  setBatchDeleting(true);
+                  try {
+                    await removeManagedReposBatch(Array.from(selectedPaths));
+                    setSelectedPaths(new Set());
+                    setBatchDeleteModalOpen(false);
+                  } finally {
+                    setBatchDeleting(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white font-semibold cursor-pointer"
+              >
+                {batchDeleting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="w-3.5 h-3.5" />
+                )}
+                <span>确认批量移除</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -10,6 +10,7 @@ import {
 import { useRepoStore } from "../stores/useRepoStore";
 import { BrandLogo } from "./BrandLogo";
 import { ThemeSwitcher } from "./ThemeSwitcher";
+import { UninstallToolbarButton } from "./UninstallModal";
 import { UpdateBadgeButton } from "./UpdateModal";
 
 function folderBasename(path: string): string {
@@ -180,6 +181,9 @@ export function RepoTabBar() {
 
       {/* 检查更新与版本徽章 */}
       <UpdateBadgeButton />
+
+      {/* 卸载客户端 / 清理数据 */}
+      <UninstallToolbarButton />
 
       {/* 右上角：外观模式（浅/深/系统/iOS 27液态玻璃）与自定义主题色 */}
       <ThemeSwitcher />

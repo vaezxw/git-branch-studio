@@ -53,6 +53,9 @@ pub fn run() {
             commands::batch_fetch_repositories,
             commands::batch_create_branch,
             commands::get_commit_graph,
+            commands::get_repo_summaries,
+            commands::get_uninstall_info,
+            commands::uninstall_client,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -1,4 +1,6 @@
 use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
 use thiserror::Error;
 use tokio::process::Command;
 
@@ -11,6 +13,8 @@ pub enum GitError {
     SpawnFailed(#[from] std::io::Error),
     #[error("git 命令执行失败 ({args}): {stderr}")]
     CommandFailed { args: String, stderr: String },
+    #[error("git 命令执行超时 ({args}, 超过 {timeout_secs}s)")]
+    TimedOut { args: String, timeout_secs: u64 },
     #[error("git 输出包含非法 UTF-8 字符: {0}")]
     InvalidUtf8(#[from] std::string::FromUtf8Error),
 }
@@ -38,32 +42,63 @@ impl GitExecutor {
         Ok(out.stdout)
     }
 
-    /// 执行 git 命令并返回完整退出码与输出（用于 merge-tree 等通过退出码表达结果的命令）
-    pub async fn run_raw<P: AsRef<Path>>(
-        repo_path: P,
-        args: &[&str],
-    ) -> Result<GitOutput, GitError> {
+    fn build_raw_command(repo_path: &Path, args: &[&str], non_interactive: bool) -> Command {
         let mut cmd = Command::new("git");
-        cmd.current_dir(repo_path.as_ref())
+        cmd.current_dir(repo_path)
             .arg("-c")
             .arg("core.quotepath=false")
             .args(args)
-            .env("LC_ALL", "C");
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null())
+            .kill_on_drop(true);
+
+        if non_interactive {
+            cmd.env("GIT_TERMINAL_PROMPT", "0");
+        }
 
         #[cfg(target_os = "windows")]
         {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
 
+        cmd
+    }
+
+    /// 执行 git 命令并返回完整退出码与输出（用于 merge-tree 等通过退出码表达结果的命令）
+    pub async fn run_raw<P: AsRef<Path>>(
+        repo_path: P,
+        args: &[&str],
+    ) -> Result<GitOutput, GitError> {
+        let mut cmd = Self::build_raw_command(repo_path.as_ref(), args, false);
         let output = cmd.output().await?;
+        Ok(Self::into_git_output(output))
+    }
+
+    /// 带超时上限的非交互式 git 命令执行；超时时自动 kill_on_drop 清理子进程，防止卡顿仓库拖死系统
+    pub async fn run_raw_with_timeout<P: AsRef<Path>>(
+        repo_path: P,
+        args: &[&str],
+        timeout: Duration,
+    ) -> Result<GitOutput, GitError> {
+        let mut cmd = Self::build_raw_command(repo_path.as_ref(), args, true);
+        let output = tokio::time::timeout(timeout, cmd.output())
+            .await
+            .map_err(|_| GitError::TimedOut {
+                args: args.join(" "),
+                timeout_secs: timeout.as_secs().max(1),
+            })??;
+        Ok(Self::into_git_output(output))
+    }
+
+    fn into_git_output(output: std::process::Output) -> GitOutput {
         let exit_code = output.status.code().unwrap_or(-1);
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
 
-        Ok(GitOutput {
+        GitOutput {
             exit_code,
             stdout,
             stderr,
-        })
+        }
     }
 }

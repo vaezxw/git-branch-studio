@@ -5,11 +5,13 @@ import {
   DownloadCloud,
   ExternalLink,
   Loader2,
+  PackageX,
   RefreshCw,
   Sparkles,
   X,
 } from "lucide-react";
 import { openExternalUrl } from "../api/tauri";
+import { useUninstallModalStore } from "./UninstallModal";
 import {
   GITHUB_RELEASES_URL,
   useUpdateStore,
@@ -199,14 +201,29 @@ export function UpdateModal() {
 
         {/* 底部操作区 */}
         <div className="px-5 py-3.5 border-t border-[#1E2636] bg-[#141B29] flex items-center justify-between gap-2 text-xs">
-          <button
-            type="button"
-            onClick={() => void openExternalUrl(GITHUB_RELEASES_URL)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#161D2B] hover:bg-[#1E2738] border border-[#263147] text-slate-300 cursor-pointer"
-          >
-            <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
-            <span>GitHub Releases</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void openExternalUrl(GITHUB_RELEASES_URL)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#161D2B] hover:bg-[#1E2738] border border-[#263147] text-slate-300 cursor-pointer"
+            >
+              <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
+              <span>GitHub Releases</span>
+            </button>
+            <button
+              type="button"
+              disabled={status === "downloading"}
+              onClick={() => {
+                closeModal();
+                useUninstallModalStore.getState().openModal();
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#161D2B] hover:bg-rose-500/15 border border-[#263147] hover:border-rose-500/40 text-slate-400 hover:text-rose-300 cursor-pointer disabled:opacity-40"
+              title="卸载客户端或清理本地配置缓存"
+            >
+              <PackageX className="w-3.5 h-3.5" />
+              <span>卸载客户端</span>
+            </button>
+          </div>
 
           <div className="flex items-center gap-2">
             <button

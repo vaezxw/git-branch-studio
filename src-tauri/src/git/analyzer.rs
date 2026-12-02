@@ -1,4 +1,4 @@
-use crate::git::executor::GitExecutor;
+use crate::git::executor::{GitError, GitExecutor};
 use crate::workflow::config::{load_workflow_config, WorkflowConfig};
 use crate::workflow::rules::{
     check_flow_rule, classify_branch, classify_branch_with_remotes, strip_known_remote_prefix,
@@ -6,6 +6,9 @@ use crate::workflow::rules::{
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::sync::Semaphore;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -383,6 +386,108 @@ fn pick_base_branch(branches: &[BranchInfo], current_branch: &str) -> String {
         .unwrap_or_else(|| current_branch.to_string())
 }
 
+fn normalize_repo_path_str(path: &Path) -> String {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    if raw.len() > 3 && raw.ends_with('/') {
+        raw.trim_end_matches('/').to_string()
+    } else {
+        raw
+    }
+}
+
+struct FastGitMeta {
+    is_regular_git_dir: bool,
+    current_branch: Option<String>,
+    remote_url: Option<String>,
+    remotes: Vec<RemoteInfo>,
+}
+
+/// 零进程直接解析 .git/HEAD 与 .git/config（遇到 worktree/.git 文件或异常时自动降级到 Git CLI）
+fn fast_read_git_meta(repo_path: &Path) -> FastGitMeta {
+    let git_entry = repo_path.join(".git");
+    if !git_entry.is_dir() {
+        return FastGitMeta {
+            is_regular_git_dir: false,
+            current_branch: None,
+            remote_url: None,
+            remotes: Vec::new(),
+        };
+    }
+
+    let current_branch = std::fs::read_to_string(git_entry.join("HEAD"))
+        .ok()
+        .and_then(|content| {
+            let trimmed = content.trim();
+            if let Some(branch) = trimmed.strip_prefix("ref: refs/heads/") {
+                Some(branch.trim().to_string())
+            } else if let Some(other_ref) = trimmed.strip_prefix("ref: ") {
+                Some(
+                    other_ref
+                        .trim()
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or("HEAD")
+                        .to_string(),
+                )
+            } else if is_hex_oid(trimmed) {
+                Some("HEAD".to_string())
+            } else {
+                None
+            }
+        });
+
+    let mut remotes: Vec<RemoteInfo> = Vec::new();
+    let mut seen_remotes: HashSet<String> = HashSet::new();
+    if let Ok(config_text) = std::fs::read_to_string(git_entry.join("config")) {
+        let mut active_remote: Option<String> = None;
+        for line in config_text.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
+                continue;
+            }
+            if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                let inner = &trimmed[1..trimmed.len() - 1].trim();
+                let lower = inner.to_ascii_lowercase();
+                if lower.starts_with("remote \"") && inner.ends_with('"') && inner.len() > 9 {
+                    let name = &inner[8..inner.len() - 1];
+                    active_remote = Some(name.to_string());
+                } else {
+                    active_remote = None;
+                }
+                continue;
+            }
+
+            if let Some(ref remote_name) = active_remote {
+                if let Some((key, val)) = trimmed.split_once('=') {
+                    if key.trim().eq_ignore_ascii_case("url") && !seen_remotes.contains(remote_name) {
+                        let url = val.trim().trim_matches('"').to_string();
+                        if !url.is_empty() {
+                            seen_remotes.insert(remote_name.clone());
+                            remotes.push(RemoteInfo {
+                                name: remote_name.clone(),
+                                url,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let remote_url = remotes
+        .iter()
+        .find(|r| r.name == "origin")
+        .or_else(|| remotes.first())
+        .map(|r| r.url.clone());
+
+    FastGitMeta {
+        is_regular_git_dir: true,
+        current_branch,
+        remote_url,
+        remotes,
+    }
+}
+
 async fn compute_ahead_behind(
     repo_path: &Path,
     base_branch: &str,
@@ -392,8 +497,12 @@ async fn compute_ahead_behind(
         return (0, 0);
     }
     let range = format!("{}...{}", base_branch, target_branch);
-    let out = GitExecutor::run_raw(repo_path, &["rev-list", "--left-right", "--count", &range])
-        .await;
+    let out = GitExecutor::run_raw_with_timeout(
+        repo_path,
+        &["rev-list", "--left-right", "--count", &range],
+        Duration::from_secs(3),
+    )
+    .await;
     if let Ok(res) = out {
         if res.exit_code == 0 {
             let parts: Vec<&str> = res.stdout.split_whitespace().collect();
@@ -424,41 +533,51 @@ pub async fn inspect_repository(raw_path: &str) -> Result<RepoSnapshot, String> 
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| repo_root_str.clone());
 
-    let current_branch = GitExecutor::run_raw(repo_path, &["rev-parse", "--abbrev-ref", "HEAD"])
-        .await
-        .map(|o| {
-            if o.exit_code == 0 {
-                o.stdout.trim().to_string()
-            } else {
-                "HEAD".to_string()
-            }
-        })
-        .unwrap_or_else(|_| "HEAD".to_string());
+    let fast_meta = fast_read_git_meta(repo_path);
 
-    let dirty_files = GitExecutor::run_raw(repo_path, &["status", "--porcelain"])
-        .await
-        .map(|o| {
-            if o.exit_code == 0 {
-                o.stdout.lines().filter(|l| !l.trim().is_empty()).count()
+    let (branch_fallback, status_res, remotes_fallback) = tokio::join!(
+        async {
+            if let Some(b) = fast_meta.current_branch.clone() {
+                Some(b)
             } else {
-                0
+                GitExecutor::run_raw_with_timeout(
+                    repo_path,
+                    &["rev-parse", "--abbrev-ref", "HEAD"],
+                    Duration::from_secs(3),
+                )
+                .await
+                .ok()
+                .filter(|o| o.exit_code == 0)
+                .map(|o| o.stdout.trim().to_string())
             }
-        })
+        },
+        GitExecutor::run_raw_with_timeout(
+            repo_path,
+            &["status", "--porcelain"],
+            Duration::from_secs(10),
+        ),
+        async {
+            if !fast_meta.remotes.is_empty() {
+                fast_meta.remotes.clone()
+            } else {
+                read_remotes(repo_path).await
+            }
+        }
+    );
+
+    let current_branch = branch_fallback.unwrap_or_else(|| "HEAD".to_string());
+    let dirty_files = status_res
+        .ok()
+        .filter(|o| o.exit_code == 0)
+        .map(|o| o.stdout.lines().filter(|l| !l.trim().is_empty()).count())
         .unwrap_or(0);
 
-    let remotes = read_remotes(repo_path).await;
-    let remote_url = GitExecutor::run_raw(repo_path, &["remote", "get-url", "origin"])
-        .await
-        .ok()
-        .and_then(|o| {
-            if o.exit_code == 0 {
-                let s = o.stdout.trim().to_string();
-                if s.is_empty() { None } else { Some(s) }
-            } else {
-                None
-            }
-        })
-        .or_else(|| remotes.first().map(|r| r.url.clone()));
+    let remotes = remotes_fallback;
+    let remote_url = remotes
+        .iter()
+        .find(|r| r.name == "origin")
+        .or_else(|| remotes.first())
+        .map(|r| r.url.clone());
 
     let (config, is_default_config) = load_workflow_config(repo_path)?;
     let platform_type = detect_platform_type(remote_url.as_deref(), &config);
@@ -467,10 +586,27 @@ pub async fn inspect_repository(raw_path: &str) -> Result<RepoSnapshot, String> 
     let (mut branches, remote_branches) = read_all_refs(repo_path, &known_remote_names).await?;
     let base_branch = pick_base_branch(&branches, &current_branch);
 
-    for b in &mut branches {
-        let (ahead, behind) = compute_ahead_behind(repo_path, &base_branch, &b.name).await;
-        b.ahead = ahead;
-        b.behind = behind;
+    // 使用并发信号量限流计算 ahead/behind，避免几十个分支串行启动子进程拖慢打开速度
+    let sem = Arc::new(Semaphore::new(8));
+    let mut handles = Vec::with_capacity(branches.len());
+    for (idx, b) in branches.iter().enumerate() {
+        let sem_clone = Arc::clone(&sem);
+        let repo_buf = repo_path.to_path_buf();
+        let base_str = base_branch.clone();
+        let target_str = b.name.clone();
+        handles.push(tokio::spawn(async move {
+            let _permit = sem_clone.acquire().await.ok();
+            let ab = compute_ahead_behind(&repo_buf, &base_str, &target_str).await;
+            (idx, ab)
+        }));
+    }
+    for h in handles {
+        if let Ok((idx, (ahead, behind))) = h.await {
+            if let Some(branch) = branches.get_mut(idx) {
+                branch.ahead = ahead;
+                branch.behind = behind;
+            }
+        }
     }
 
     Ok(RepoSnapshot {
@@ -874,8 +1010,20 @@ const SCAN_IGNORE_DIRS: &[&str] = &[
     "dist",
     "build",
     ".next",
+    ".nuxt",
+    ".output",
     ".pnpm-store",
     "vendor",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".gradle",
+    ".idea",
+    ".vscode",
+    "coverage",
+    "tmp",
+    "temp",
+    "out",
 ];
 
 fn collect_git_dirs(dir: &Path, depth: usize, max_depth: usize, out: &mut Vec<std::path::PathBuf>) {
@@ -905,57 +1053,418 @@ fn collect_git_dirs(dir: &Path, depth: usize, max_depth: usize, out: &mut Vec<st
     }
 }
 
-/// 扫描指定父目录（含 Junction 子目录）下的全部 Git 仓库
+/// 扫描指定父目录（含 Junction 子目录）下的全部 Git 仓库（零进程高速解析常规 .git 目录）
 pub async fn scan_git_repositories(
     root_dir: &str,
     max_depth: usize,
 ) -> Result<Vec<ScannedRepoItem>, String> {
-    let root = Path::new(root_dir);
-    if !root.exists() || !root.is_dir() {
-        return Err(format!("所选扫描目录不存在或不是文件夹: {}", root_dir));
+    let root_owned = root_dir.to_string();
+    let clamped_depth = max_depth.clamp(1, 3);
+
+    // 将文件遍历移入阻塞线程池，避免阻塞异步运行时
+    let found_dirs = tokio::task::spawn_blocking(move || -> Result<Vec<std::path::PathBuf>, String> {
+        let root = Path::new(&root_owned);
+        if !root.exists() || !root.is_dir() {
+            return Err(format!("所选扫描目录不存在或不是文件夹: {}", root_owned));
+        }
+        let mut dirs = Vec::new();
+        collect_git_dirs(root, 0, clamped_depth, &mut dirs);
+        Ok(dirs)
+    })
+    .await
+    .map_err(|e| format!("扫描目录任务异常: {}", e))??;
+
+    // 4 并发解析：常规仓库纯文件读取（0 子进程）；仅 worktree/submodule 降级走带超时 CLI
+    let sem = Arc::new(Semaphore::new(4));
+    let mut handles = Vec::with_capacity(found_dirs.len());
+
+    for dir in found_dirs {
+        let sem_clone = Arc::clone(&sem);
+        handles.push(tokio::spawn(async move {
+            let _permit = sem_clone.acquire().await.ok();
+            let fast_meta = fast_read_git_meta(&dir);
+
+            let canonical = if fast_meta.is_regular_git_dir {
+                normalize_repo_path_str(&dir)
+            } else {
+                GitExecutor::run_raw_with_timeout(
+                    &dir,
+                    &["rev-parse", "--show-toplevel"],
+                    Duration::from_secs(2),
+                )
+                .await
+                .ok()
+                .filter(|o| o.exit_code == 0)
+                .map(|o| o.stdout.trim().replace('\\', "/"))
+                .unwrap_or_else(|| normalize_repo_path_str(&dir))
+            };
+
+            let path_obj = Path::new(&canonical);
+            let repo_name = path_obj
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| canonical.clone());
+
+            let current_branch = if let Some(b) = fast_meta.current_branch {
+                b
+            } else {
+                GitExecutor::run_raw_with_timeout(
+                    path_obj,
+                    &["rev-parse", "--abbrev-ref", "HEAD"],
+                    Duration::from_secs(2),
+                )
+                .await
+                .ok()
+                .filter(|o| o.exit_code == 0)
+                .map(|o| o.stdout.trim().to_string())
+                .unwrap_or_else(|| "HEAD".to_string())
+            };
+
+            let remote_url = if fast_meta.is_regular_git_dir {
+                fast_meta.remote_url
+            } else {
+                GitExecutor::run_raw_with_timeout(
+                    path_obj,
+                    &["remote", "get-url", "origin"],
+                    Duration::from_secs(2),
+                )
+                .await
+                .ok()
+                .filter(|o| o.exit_code == 0)
+                .map(|o| o.stdout.trim().to_string())
+                .filter(|s| !s.is_empty())
+            };
+
+            ScannedRepoItem {
+                repo_path: canonical,
+                repo_name,
+                current_branch,
+                remote_url,
+            }
+        }));
     }
 
-    let mut found_dirs = Vec::new();
-    collect_git_dirs(root, 0, max_depth.clamp(1, 3), &mut found_dirs);
-
     let mut results = Vec::new();
-    for dir in found_dirs {
-        let canonical = GitExecutor::run_raw(&dir, &["rev-parse", "--show-toplevel"])
-            .await
-            .ok()
-            .filter(|o| o.exit_code == 0)
-            .map(|o| o.stdout.trim().to_string())
-            .unwrap_or_else(|| dir.to_string_lossy().into_owned());
-
-        let path_obj = Path::new(&canonical);
-        let repo_name = path_obj
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| canonical.clone());
-
-        let current_branch = GitExecutor::run_raw(path_obj, &["rev-parse", "--abbrev-ref", "HEAD"])
-            .await
-            .ok()
-            .filter(|o| o.exit_code == 0)
-            .map(|o| o.stdout.trim().to_string())
-            .unwrap_or_else(|| "HEAD".to_string());
-
-        let remote_url = GitExecutor::run_raw(path_obj, &["remote", "get-url", "origin"])
-            .await
-            .ok()
-            .filter(|o| o.exit_code == 0)
-            .map(|o| o.stdout.trim().to_string())
-            .filter(|s| !s.is_empty());
-
-        results.push(ScannedRepoItem {
-            repo_path: canonical,
-            repo_name,
-            current_branch,
-            remote_url,
-        });
+    for h in handles {
+        if let Ok(item) = h.await {
+            results.push(item);
+        }
     }
 
     results.sort_by_key(|a| a.repo_name.to_lowercase());
     results.dedup_by(|a, b| a.repo_path.eq_ignore_ascii_case(&b.repo_path));
     Ok(results)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoSummaryItem {
+    pub repo_path: String,
+    pub repo_name: String,
+    pub current_branch: String,
+    pub dirty_files: usize,
+    pub platform_type: String,
+    pub missing_hotfix_count: usize,
+    /// "ok" | "timeout" | "error"
+    pub status: String,
+    pub error_message: Option<String>,
+    pub updated_at: i64,
+}
+
+async fn count_missing_hotfix_targets(
+    repo_path: &Path,
+    refs_stdout: &str,
+    known_remotes: &[String],
+    config: &WorkflowConfig,
+) -> usize {
+    let source_roles: HashSet<&str> = config
+        .hotfix_tracking
+        .source_roles
+        .iter()
+        .map(|s| s.as_str())
+        .collect();
+    let target_roles: HashSet<&str> = config
+        .hotfix_tracking
+        .must_sync_to_roles
+        .iter()
+        .map(|s| s.as_str())
+        .collect();
+
+    if source_roles.is_empty() || target_roles.is_empty() {
+        return 0;
+    }
+
+    let mut local_names: HashSet<String> = HashSet::new();
+    let mut remote_candidates: Vec<(String, String)> = Vec::new();
+    // (git_ref_name, logical_short_name)
+    let mut active_branches: Vec<(String, String)> = Vec::new();
+
+    for line in refs_stdout.lines() {
+        let full_ref = line.trim();
+        if full_ref.is_empty() || full_ref.ends_with("/HEAD") {
+            continue;
+        }
+        if let Some(local_short) = full_ref.strip_prefix("refs/heads/") {
+            local_names.insert(local_short.to_string());
+            active_branches.push((local_short.to_string(), local_short.to_string()));
+        } else if let Some(remote_short) = full_ref.strip_prefix("refs/remotes/") {
+            if !remote_short.contains('/') {
+                continue;
+            }
+            let logical = strip_known_remote_prefix(remote_short, known_remotes).to_string();
+            remote_candidates.push((remote_short.to_string(), logical));
+        }
+    }
+
+    let mut seen_logical = local_names;
+    for (git_ref, logical) in remote_candidates {
+        if seen_logical.insert(logical.clone()) {
+            active_branches.push((git_ref, logical));
+        }
+    }
+
+    let mut hotfix_refs: Vec<String> = Vec::new();
+    let mut target_refs: Vec<String> = Vec::new();
+    for (git_ref, logical) in active_branches {
+        let (role, _) = classify_branch(&logical, config);
+        if source_roles.contains(role.as_str()) {
+            hotfix_refs.push(git_ref.clone());
+        }
+        if target_roles.contains(role.as_str()) {
+            target_refs.push(git_ref);
+        }
+    }
+
+    if hotfix_refs.is_empty() || target_refs.is_empty() {
+        return 0;
+    }
+
+    let mut missing_pairs = 0usize;
+    for hf in &hotfix_refs {
+        for target in &target_refs {
+            if target == hf {
+                continue;
+            }
+            let range = format!("{}...{}", target, hf);
+            let res = GitExecutor::run_raw_with_timeout(
+                repo_path,
+                &[
+                    "rev-list",
+                    "--count",
+                    "--no-merges",
+                    "--cherry-pick",
+                    "--right-only",
+                    &range,
+                ],
+                Duration::from_secs(3),
+            )
+            .await;
+
+            if let Ok(out) = res {
+                if out.exit_code == 0 {
+                    let count = out.stdout.trim().parse::<usize>().unwrap_or(0);
+                    if count > 0 {
+                        missing_pairs += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    missing_pairs
+}
+
+async fn inspect_repo_summary(raw_path: String) -> RepoSummaryItem {
+    let now_ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+
+    let repo_path = Path::new(&raw_path);
+    let normalized_path = normalize_repo_path_str(repo_path);
+    let repo_name = Path::new(&normalized_path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| normalized_path.clone());
+
+    if !repo_path.exists() || !repo_path.join(".git").exists() {
+        return RepoSummaryItem {
+            repo_path: raw_path,
+            repo_name,
+            current_branch: String::new(),
+            dirty_files: 0,
+            platform_type: "other".to_string(),
+            missing_hotfix_count: 0,
+            status: "error".to_string(),
+            error_message: Some("目录不存在或已不是 Git 仓库".to_string()),
+            updated_at: now_ts,
+        };
+    }
+
+    let fast_meta = fast_read_git_meta(repo_path);
+    let (config, _) =
+        load_workflow_config(repo_path).unwrap_or_else(|_| (WorkflowConfig::default(), true));
+
+    let (branch_opt, remote_opt, status_res, refs_res) = tokio::join!(
+        async {
+            if let Some(b) = fast_meta.current_branch.clone() {
+                Some(b)
+            } else {
+                GitExecutor::run_raw_with_timeout(
+                    repo_path,
+                    &["rev-parse", "--abbrev-ref", "HEAD"],
+                    Duration::from_secs(3),
+                )
+                .await
+                .ok()
+                .filter(|o| o.exit_code == 0)
+                .map(|o| o.stdout.trim().to_string())
+            }
+        },
+        async {
+            if fast_meta.remote_url.is_some() || fast_meta.is_regular_git_dir {
+                fast_meta.remote_url.clone()
+            } else {
+                GitExecutor::run_raw_with_timeout(
+                    repo_path,
+                    &["remote", "get-url", "origin"],
+                    Duration::from_secs(2),
+                )
+                .await
+                .ok()
+                .filter(|o| o.exit_code == 0)
+                .map(|o| o.stdout.trim().to_string())
+                .filter(|s| !s.is_empty())
+            }
+        },
+        GitExecutor::run_raw_with_timeout(
+            repo_path,
+            &["status", "--porcelain"],
+            Duration::from_secs(5),
+        ),
+        GitExecutor::run_raw_with_timeout(
+            repo_path,
+            &[
+                "for-each-ref",
+                "--format=%(refname)",
+                "refs/heads/",
+                "refs/remotes/",
+            ],
+            Duration::from_secs(4),
+        )
+    );
+
+    let current_branch = branch_opt.unwrap_or_else(|| "HEAD".to_string());
+    let platform_type = detect_platform_type(remote_opt.as_deref(), &config);
+
+    let dirty_files = match status_res {
+        Ok(out) if out.exit_code == 0 => {
+            out.stdout.lines().filter(|l| !l.trim().is_empty()).count()
+        }
+        Ok(out) => {
+            return RepoSummaryItem {
+                repo_path: raw_path,
+                repo_name,
+                current_branch,
+                dirty_files: 0,
+                platform_type,
+                missing_hotfix_count: 0,
+                status: "error".to_string(),
+                error_message: Some(if out.stderr.trim().is_empty() {
+                    format!("git status 异常 (code {})", out.exit_code)
+                } else {
+                    out.stderr.trim().to_string()
+                }),
+                updated_at: now_ts,
+            };
+        }
+        Err(GitError::TimedOut { .. }) => {
+            return RepoSummaryItem {
+                repo_path: raw_path,
+                repo_name,
+                current_branch,
+                dirty_files: 0,
+                platform_type,
+                missing_hotfix_count: 0,
+                status: "timeout".to_string(),
+                error_message: Some("工作区状态扫描超时（可能包含大型未忽略缓存目录，可点击「打开」进入排查）".to_string()),
+                updated_at: now_ts,
+            };
+        }
+        Err(err) => {
+            return RepoSummaryItem {
+                repo_path: raw_path,
+                repo_name,
+                current_branch,
+                dirty_files: 0,
+                platform_type,
+                missing_hotfix_count: 0,
+                status: "error".to_string(),
+                error_message: Some(err.to_string()),
+                updated_at: now_ts,
+            };
+        }
+    };
+
+    let known_remote_names: Vec<String> = if !fast_meta.remotes.is_empty() {
+        fast_meta.remotes.iter().map(|r| r.name.clone()).collect()
+    } else {
+        vec!["origin".to_string()]
+    };
+
+    let missing_hotfix_count = match refs_res {
+        Ok(out) if out.exit_code == 0 => {
+            count_missing_hotfix_targets(repo_path, &out.stdout, &known_remote_names, &config)
+                .await
+        }
+        _ => 0,
+    };
+
+    RepoSummaryItem {
+        repo_path: raw_path,
+        repo_name,
+        current_branch,
+        dirty_files,
+        platform_type,
+        missing_hotfix_count,
+        status: "ok".to_string(),
+        error_message: None,
+        updated_at: now_ts,
+    }
+}
+
+/// 批量轻量拉取多个纳管仓库的总览摘要（4 并发限流 + 5 秒超时保护）
+pub async fn get_repo_summaries(repo_paths: Vec<String>) -> Vec<RepoSummaryItem> {
+    let mut unique_paths = Vec::with_capacity(repo_paths.len());
+    let mut seen = HashSet::new();
+    for p in repo_paths {
+        let key = p.trim().to_string();
+        if key.is_empty() || key.starts_with("demo://") {
+            continue;
+        }
+        if seen.insert(key.to_ascii_lowercase()) {
+            unique_paths.push(key);
+        }
+    }
+
+    let sem = Arc::new(Semaphore::new(4));
+    let mut handles = Vec::with_capacity(unique_paths.len());
+
+    for (idx, path) in unique_paths.into_iter().enumerate() {
+        let sem_clone = Arc::clone(&sem);
+        handles.push(tokio::spawn(async move {
+            let _permit = sem_clone.acquire().await.ok();
+            let item = inspect_repo_summary(path).await;
+            (idx, item)
+        }));
+    }
+
+    let mut indexed_results = Vec::with_capacity(handles.len());
+    for h in handles {
+        if let Ok(pair) = h.await {
+            indexed_results.push(pair);
+        }
+    }
+    indexed_results.sort_by_key(|(idx, _)| *idx);
+    indexed_results.into_iter().map(|(_, item)| item).collect()
 }

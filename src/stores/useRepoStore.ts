@@ -33,6 +33,7 @@ import type {
   RemoteRepoIdentity,
   RepoGroup,
   RepoSnapshot,
+  RepoSummaryItem,
   SaveAccountPayload,
   ScannedRepoItem,
   WorkingTreeStatus,
@@ -96,6 +97,10 @@ const OPENED_REPOS_KEY = "git-branch-studio:opened-repos";
 const ACTIVE_REPO_KEY = "git-branch-studio:active-repo";
 const MANAGED_REPOS_KEY = "git-branch-studio:managed-repos";
 const REPO_GROUPS_KEY = "git-branch-studio:repo-groups";
+const REPO_SUMMARIES_KEY = "git-branch-studio:repo-summaries";
+
+// 记录本次运行期间已向后端校验过摘要的仓库，避免切回总览或状态变化时重复全量拉取
+const refreshedSummariesInSession = new Set<string>();
 
 function loadJsonArray<T>(key: string): T[] {
   try {
@@ -106,6 +111,58 @@ function loadJsonArray<T>(key: string): T[] {
   } catch {
     return [];
   }
+}
+
+function loadJsonRecord<T>(key: string): Record<string, T> {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, T>;
+    }
+    return {};
+  } catch {
+    return {};
+  }
+}
+
+function pathBasename(path: string): string {
+  const normalized = path.replace(/\\/g, "/").replace(/\/+$/, "");
+  const parts = normalized.split("/");
+  return parts[parts.length - 1] || path;
+}
+
+function inferPlatformFromUrl(url: string | null | undefined): string {
+  if (!url) return "other";
+  const lower = url.toLowerCase();
+  if (lower.includes("github.com")) return "github";
+  if (lower.includes("gitlab")) return "gitlab";
+  return "other";
+}
+
+function countMissingHotfixFromReports(reports: HotfixSyncReport[]): number {
+  return reports.reduce(
+    (sum, r) => sum + r.targets.filter((t) => t.missingCount > 0).length,
+    0
+  );
+}
+
+function summaryFromSnapshot(
+  snapshot: RepoSnapshot,
+  missingHotfixCount: number
+): RepoSummaryItem {
+  return {
+    repoPath: snapshot.repoPath,
+    repoName: snapshot.repoName,
+    currentBranch: snapshot.currentBranch,
+    dirtyFiles: snapshot.dirtyFiles,
+    platformType: snapshot.platformType,
+    missingHotfixCount,
+    status: "ok",
+    errorMessage: null,
+    updatedAt: Math.floor(Date.now() / 1000),
+  };
 }
 
 function loadStringItem(key: string): string | null {
@@ -281,6 +338,9 @@ interface RepoState {
   managedRepoPaths: string[];
   activeRepoPath: string | "__overview__" | null;
   sessions: Record<string, RepoSession>;
+  repoSummaries: Record<string, RepoSummaryItem>;
+  loadingSummaryPaths: Record<string, boolean>;
+  summariesRefreshing: boolean;
   repoGroups: RepoGroup[];
   restoredOnBoot: boolean;
 
@@ -367,7 +427,10 @@ interface RepoState {
   scanDirectoryForRepos: () => Promise<ScannedRepoItem[]>;
   clearScannedCandidates: () => void;
   addReposToWorkspace: (paths: string[], groupId?: string) => Promise<void>;
+  loadRepoSummaries: (paths: string[], force?: boolean) => Promise<void>;
   removeManagedRepo: (repoPath: string) => Promise<void>;
+  removeManagedReposBatch: (repoPaths: string[]) => Promise<void>;
+  clearAllLocalData: () => void;
   createRepoGroup: (name: string) => string;
   renameRepoGroup: (groupId: string, name: string) => void;
   deleteRepoGroup: (groupId: string) => void;
@@ -499,6 +562,7 @@ const initialManaged = Array.from(
   ])
 );
 const initialGroups = loadJsonArray<RepoGroup>(REPO_GROUPS_KEY);
+const initialSummaries = loadJsonRecord<RepoSummaryItem>(REPO_SUMMARIES_KEY);
 
 export const useRepoStore = create<RepoState>((set, get) => {
   const patchSession = (
@@ -525,6 +589,9 @@ export const useRepoStore = create<RepoState>((set, get) => {
     managedRepoPaths: initialManaged,
     activeRepoPath: loadStringItem(ACTIVE_REPO_KEY),
     sessions: {},
+    repoSummaries: initialSummaries,
+    loadingSummaryPaths: {},
+    summariesRefreshing: false,
     repoGroups: initialGroups,
     restoredOnBoot: false,
 
@@ -575,20 +642,29 @@ export const useRepoStore = create<RepoState>((set, get) => {
         return;
       }
 
-      // 优先加载当前激活标签页（若上次主动停在首页或总览，则保持在首页/总览同时在后台恢复标签）
       const stayInHomeOrOverview =
         savedActive === null || savedActive === "__overview__";
-      const firstTarget =
-        savedActive && savedActive !== "__overview__" && savedOpened.includes(savedActive)
-          ? savedActive
-          : savedOpened[0];
 
-      await get().openRepo(firstTarget, false, !stayInHomeOrOverview);
-
-      for (const path of savedOpened) {
-        if (path !== firstTarget) {
-          void get().openRepo(path, false, false);
+      // 停留在首页或总览页时，不再在启动瞬间把大量旧标签页全量重型 openRepo，切过去时由 switchRepoTab 自动懒加载
+      if (stayInHomeOrOverview) {
+        if (savedOpened.length <= 2) {
+          for (const path of savedOpened) {
+            void get().openRepo(path, false, false);
+          }
         }
+        return;
+      }
+
+      const firstTarget = savedOpened.includes(savedActive)
+        ? savedActive
+        : savedOpened[0];
+
+      await get().openRepo(firstTarget, false, true);
+
+      // 其余挂在顶栏的未激活标签最多顺便后台预热前 2 个，避免启动卡顿
+      const others = savedOpened.filter((p) => p !== firstTarget).slice(0, 2);
+      for (const path of others) {
+        void get().openRepo(path, false, false);
       }
     },
 
@@ -714,31 +790,221 @@ export const useRepoStore = create<RepoState>((set, get) => {
         saveJsonItem(REPO_GROUPS_KEY, nextGroups);
       }
 
-      set({ managedRepoPaths: nextManaged, repoGroups: nextGroups });
-
-      // 后台预加载这些仓库状态以便在总览表展示
+      // 先从扫描候选提取名称与分支立即落缓存，避免导入瞬间列表全为空白占位
+      const candidateMap = new Map(
+        state.scannedCandidates.map((item) => [item.repoPath, item])
+      );
+      const nextSummaries = { ...state.repoSummaries };
       for (const p of paths) {
-        if (!get().sessions[p]) {
-          void get().openRepo(p, false, false);
+        refreshedSummariesInSession.delete(p);
+        if (!nextSummaries[p]) {
+          const cand = candidateMap.get(p);
+          nextSummaries[p] = {
+            repoPath: p,
+            repoName: cand?.repoName ?? pathBasename(p),
+            currentBranch: cand?.currentBranch ?? "...",
+            dirtyFiles: 0,
+            platformType: inferPlatformFromUrl(cand?.remoteUrl),
+            missingHotfixCount: 0,
+            status: "ok",
+            errorMessage: null,
+            updatedAt: 0,
+          };
         }
       }
+      saveJsonItem(REPO_SUMMARIES_KEY, nextSummaries);
+
+      set({
+        managedRepoPaths: nextManaged,
+        repoGroups: nextGroups,
+        repoSummaries: nextSummaries,
+      });
+
       get().pushToast("success", `已纳管 ${paths.length} 个仓库到工作区`);
+      // 使用轻量摘要接口在后台分批补充改动数与 Hotfix 漏合状态（取代重型 openRepo 风暴）
+      void get().loadRepoSummaries(paths, true);
+    },
+
+    loadRepoSummaries: async (paths, force = false) => {
+      if (!api.isTauriRuntime() || paths.length === 0) return;
+
+      const curState = get();
+      const targetPaths = Array.from(new Set(paths)).filter((p) => {
+        if (!p || p.startsWith("demo://")) return false;
+        if (curState.loadingSummaryPaths[p]) return false;
+        if (force) return true;
+        // 只要本次运行已经刷新过或有 session 完整数据且无需强刷，就跳过，彻底杜绝重复拉取
+        return !refreshedSummariesInSession.has(p);
+      });
+
+      if (targetPaths.length === 0) return;
+
+      set((cur) => {
+        const nextLoading = { ...cur.loadingSummaryPaths };
+        for (const p of targetPaths) {
+          nextLoading[p] = true;
+        }
+        return {
+          loadingSummaryPaths: nextLoading,
+          summariesRefreshing: true,
+        };
+      });
+
+      // 分批（每批最多 6 仓）向 Rust 并发安全摘要接口请求，边回传边渲染，单个超时不阻塞整批
+      const CHUNK_SIZE = 6;
+      try {
+        for (let i = 0; i < targetPaths.length; i += CHUNK_SIZE) {
+          const chunk = targetPaths.slice(i, i + CHUNK_SIZE);
+          try {
+            const items = await api.getRepoSummaries(chunk);
+            for (const p of chunk) {
+              refreshedSummariesInSession.add(p);
+            }
+            set((cur) => {
+              const managedSet = new Set(cur.managedRepoPaths);
+              const nextSummaries = { ...cur.repoSummaries };
+              const nextLoading = { ...cur.loadingSummaryPaths };
+
+              for (const item of items) {
+                if (managedSet.has(item.repoPath)) {
+                  nextSummaries[item.repoPath] = item;
+                }
+              }
+              for (const p of chunk) {
+                delete nextLoading[p];
+              }
+              saveJsonItem(REPO_SUMMARIES_KEY, nextSummaries);
+              return {
+                repoSummaries: nextSummaries,
+                loadingSummaryPaths: nextLoading,
+              };
+            });
+          } catch {
+            set((cur) => {
+              const nextLoading = { ...cur.loadingSummaryPaths };
+              for (const p of chunk) {
+                refreshedSummariesInSession.add(p);
+                delete nextLoading[p];
+              }
+              return { loadingSummaryPaths: nextLoading };
+            });
+          }
+        }
+      } finally {
+        set((cur) => ({
+          summariesRefreshing: Object.keys(cur.loadingSummaryPaths).length > 0,
+        }));
+      }
     },
 
     removeManagedRepo: async (repoPath) => {
+      await get().removeManagedReposBatch([repoPath]);
+    },
+
+    removeManagedReposBatch: async (repoPaths) => {
+      if (repoPaths.length === 0) return;
+      const removeSet = new Set(repoPaths);
+      for (const p of repoPaths) {
+        refreshedSummariesInSession.delete(p);
+      }
+
       const state = get();
-      const nextManaged = state.managedRepoPaths.filter((p) => p !== repoPath);
+      const removedOpened = state.openedRepoPaths.filter((p) => removeSet.has(p));
+      const nextManaged = state.managedRepoPaths.filter((p) => !removeSet.has(p));
+      const nextRecent = state.recentRepos.filter((p) => !removeSet.has(p));
+      const nextOpened = state.openedRepoPaths.filter((p) => !removeSet.has(p));
       const nextGroups = state.repoGroups.map((g) => ({
         ...g,
-        repoPaths: g.repoPaths.filter((p) => p !== repoPath),
+        repoPaths: g.repoPaths.filter((p) => !removeSet.has(p)),
       }));
-      saveJsonItem(MANAGED_REPOS_KEY, nextManaged);
-      saveJsonItem(REPO_GROUPS_KEY, nextGroups);
-      set({ managedRepoPaths: nextManaged, repoGroups: nextGroups });
 
-      if (state.openedRepoPaths.includes(repoPath)) {
-        await get().closeRepoTab(repoPath);
+      const nextSummaries = { ...state.repoSummaries };
+      const nextSessions = { ...state.sessions };
+      const nextLoading = { ...state.loadingSummaryPaths };
+      for (const p of repoPaths) {
+        delete nextSummaries[p];
+        delete nextSessions[p];
+        delete nextLoading[p];
       }
+
+      saveJsonItem(MANAGED_REPOS_KEY, nextManaged);
+      saveJsonItem(RECENT_REPOS_KEY, nextRecent);
+      saveJsonItem(OPENED_REPOS_KEY, nextOpened);
+      saveJsonItem(REPO_GROUPS_KEY, nextGroups);
+      saveJsonItem(REPO_SUMMARIES_KEY, nextSummaries);
+
+      let nextActive = state.activeRepoPath;
+      let activeSession = nextActive && nextActive !== "__overview__" ? nextSessions[nextActive] ?? null : null;
+      if (nextActive && removeSet.has(nextActive)) {
+        nextActive =
+          nextOpened[0] ?? (nextManaged.length > 0 ? "__overview__" : null);
+        saveStringItem(ACTIVE_REPO_KEY, nextActive);
+        activeSession =
+          nextActive && nextActive !== "__overview__"
+            ? nextSessions[nextActive] ?? null
+            : null;
+      }
+
+      set({
+        managedRepoPaths: nextManaged,
+        recentRepos: nextRecent,
+        openedRepoPaths: nextOpened,
+        repoGroups: nextGroups,
+        repoSummaries: nextSummaries,
+        sessions: nextSessions,
+        loadingSummaryPaths: nextLoading,
+        activeRepoPath: nextActive,
+        ...(nextActive === state.activeRepoPath
+          ? {}
+          : projectSessionToTop(activeSession)),
+      });
+
+      if (api.isTauriRuntime() && removedOpened.length > 0) {
+        for (const p of removedOpened) {
+          if (!p.startsWith("demo://")) {
+            void api.unwatchRepository(p).catch(() => {});
+          }
+        }
+      }
+
+      get().pushToast(
+        "success",
+        `已从工作区移除 ${repoPaths.length} 个仓库（本地目录文件不受影响）`
+      );
+    },
+
+    clearAllLocalData: () => {
+      refreshedSummariesInSession.clear();
+      const keysToClear = [
+        RECENT_REPOS_KEY,
+        OPENED_REPOS_KEY,
+        ACTIVE_REPO_KEY,
+        MANAGED_REPOS_KEY,
+        REPO_GROUPS_KEY,
+        REPO_SUMMARIES_KEY,
+        "git-branch-studio:theme-prefs",
+      ];
+      try {
+        for (const k of keysToClear) {
+          localStorage.removeItem(k);
+        }
+      } catch {
+        // 忽略清理异常
+      }
+      set({
+        openedRepoPaths: [],
+        managedRepoPaths: [],
+        activeRepoPath: null,
+        sessions: {},
+        repoSummaries: {},
+        loadingSummaryPaths: {},
+        summariesRefreshing: false,
+        repoGroups: [],
+        recentRepos: [],
+        scannedCandidates: [],
+        platformAccounts: [],
+        ...projectSessionToTop(null),
+      });
     },
 
     createRepoGroup: (name) => {
@@ -1008,14 +1274,26 @@ export const useRepoStore = create<RepoState>((set, get) => {
           saveStringItem(ACTIVE_REPO_KEY, realPath);
         }
 
-        set((cur) => ({
-          recentRepos: updatedRecent,
-          managedRepoPaths: nextManaged,
-          openedRepoPaths: nextOpened,
-          activeRepoPath: nextActive,
-          sessions: { ...cur.sessions, [realPath]: nextSession },
-          ...(nextActive === realPath ? projectSessionToTop(nextSession) : {}),
-        }));
+        set((cur) => {
+          const prevHotfixCount =
+            cur.repoSummaries[realPath]?.missingHotfixCount ??
+            countMissingHotfixFromReports(baseSession.hotfixReports);
+          const nextSummaries = {
+            ...cur.repoSummaries,
+            [realPath]: summaryFromSnapshot(snapshot, prevHotfixCount),
+          };
+          saveJsonItem(REPO_SUMMARIES_KEY, nextSummaries);
+          refreshedSummariesInSession.add(realPath);
+          return {
+            recentRepos: updatedRecent,
+            managedRepoPaths: nextManaged,
+            openedRepoPaths: nextOpened,
+            activeRepoPath: nextActive,
+            repoSummaries: nextSummaries,
+            sessions: { ...cur.sessions, [realPath]: nextSession },
+            ...(nextActive === realPath ? projectSessionToTop(nextSession) : {}),
+          };
+        });
 
         if (nextActive === realPath || preserveSelection) {
           void get().loadCommitGraph({ repoPath: realPath });
@@ -1074,6 +1352,21 @@ export const useRepoStore = create<RepoState>((set, get) => {
               hotfixReports: reports,
               loadingHotfix: false,
             }));
+            const missingCount = countMissingHotfixFromReports(reports);
+            set((cur) => {
+              const prev = cur.repoSummaries[realPath];
+              if (!prev) return cur;
+              const nextSummaries = {
+                ...cur.repoSummaries,
+                [realPath]: {
+                  ...prev,
+                  missingHotfixCount: missingCount,
+                  updatedAt: Math.floor(Date.now() / 1000),
+                },
+              };
+              saveJsonItem(REPO_SUMMARIES_KEY, nextSummaries);
+              return { repoSummaries: nextSummaries };
+            });
           } catch {
             patchSession(realPath, (s) => ({
               ...s,

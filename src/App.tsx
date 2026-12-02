@@ -28,6 +28,7 @@ import { RebuildTestModal } from "./components/RebuildTestModal";
 import { RepoTabBar } from "./components/RepoTabBar";
 import { ThemeSwitcher } from "./components/ThemeSwitcher";
 import { TopBar } from "./components/TopBar";
+import { UninstallModal, UninstallToolbarButton } from "./components/UninstallModal";
 import { UpdateBadgeButton, UpdateModal } from "./components/UpdateModal";
 import { useRepoStore } from "./stores/useRepoStore";
 import { useUpdateStore } from "./stores/useUpdateStore";
@@ -140,6 +141,7 @@ export function App() {
           </div>
           <div className="flex items-center gap-2">
             <UpdateBadgeButton />
+            <UninstallToolbarButton />
             <ThemeSwitcher />
           </div>
         </header>
@@ -360,6 +362,7 @@ export function App() {
       <BackupModal />
       <PlatformSettingsModal />
       <UpdateModal />
+      <UninstallModal />
 
       {toasts.length > 0 && (
         <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm">
