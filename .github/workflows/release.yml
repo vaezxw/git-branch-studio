@@ -51,5 +51,6 @@ jobs:
             ### 更新与安装方式
             - **已安装旧版用户（v0.2.0 起）**：直接打开客户端或点击右上角版本徽章即可一键在线检查、校验签名并自动重启完成升级。
             - **首次安装（Windows x64）**：下载下方 `*-setup.exe` 安装向导双击安装，或下载 `.msi` 安装包；本软件自动保留已有分组、配置与凭据。
+            - **完整更新日志**：前往 [GitHub Release v__VERSION__](https://github.com/vaezxw/git-branch-studio/releases/tag/v__VERSION__) 查看源码改动与界面预览。
           releaseDraft: false
           prerelease: false
