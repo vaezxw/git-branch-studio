@@ -10,6 +10,7 @@ import {
 import { useRepoStore } from "../stores/useRepoStore";
 import { BrandLogo } from "./BrandLogo";
 import { ThemeSwitcher } from "./ThemeSwitcher";
+import { UpdateBadgeButton } from "./UpdateModal";
 
 function folderBasename(path: string): string {
   const normalized = path.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -176,6 +177,9 @@ export function RepoTabBar() {
         <Plus className="w-3.5 h-3.5 text-cyan-400" />
         <span className="hidden sm:inline">打开仓库</span>
       </button>
+
+      {/* 检查更新与版本徽章 */}
+      <UpdateBadgeButton />
 
       {/* 右上角：外观模式（浅/深/系统/iOS 27液态玻璃）与自定义主题色 */}
       <ThemeSwitcher />

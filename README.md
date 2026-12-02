@@ -36,10 +36,11 @@
 - **客户定制分支版本矩阵**：集中查看所有 `custom/*` 分支领先/落后主干进度及缺失补丁情况，支持一键预检同步主干更新。
 - **安全快照与一键回滚**：所有重型写操作（合并、重组 `test`、批量回流、Hard Reset）前均自动留存 `refs/gbs-backup/*` 指针快照，可随时在历史快照弹窗还原。
 
-### 5. 双平台协同、实时监听与个性外观
+### 5. 双平台协同、实时监听、个性外观与自动更新
 - **GitLab（含内网自建 + 跳过自签名 TLS）+ GitHub**：Token 加密存储于操作系统凭据管理器（Windows Credential Manager），在泳道节点卡片显示开放中的 MR/PR 与 CI 状态，并支持推送后一键创建 MR/PR。
 - **`.git` 文件系统监听**：独立监听每个打开仓库的 `.git/HEAD`、`refs/`、`packed-refs`、`.git/index` 与 `.git-workflow.json`，外部终端执行命令后客户端自动同步刷新。
 - **多模式主题与自定义主题色**：内置 **浅色、深色、跟随系统、iOS 27 液态玻璃风格（Liquid Glass）** 四套外观与专有切换图标，支持预设/任意 HEX 自定义强调色。
+- **内置安全检查更新**：集成 `tauri-plugin-updater` 与 `tauri-plugin-process`，基于 Ed25519 数字签名与 GitHub Releases `latest.json` 清单自动检查新版、一键下载校验并重启升级。
 
 ---
 
@@ -66,7 +67,8 @@ git-branch-studio/
 │   ├── types/git.ts                  # 前后端共享数据契约
 │   ├── stores/
 │   │   ├── useRepoStore.ts           # 多仓 Session Map 状态管理与持久化恢复
-│   │   └── useThemeStore.ts          # 四模外观（含 iOS 27 液态玻璃）与自定义主题色引擎
+│   │   ├── useThemeStore.ts          # 四模外观（含 iOS 27 液态玻璃）与自定义主题色引擎
+│   │   └── useUpdateStore.ts         # GitHub Releases 自动检测更新与安装状态管理
 │   ├── mocks/demoRepo.ts             # 纯浏览器演示模式只读数据
 │   ├── utils/
 │   │   ├── commitGraphLayout.ts      # Active Lanes 单遍 DAG 轨线布局算法
@@ -74,6 +76,7 @@ git-branch-studio/
 │   ├── components/
 │   │   ├── BrandLogo.tsx             # 与任务栏同源的统一品牌矢量徽标
 │   │   ├── ThemeSwitcher.tsx         # 浅色/深色/跟随系统/液态玻璃切换与调色盘
+│   │   ├── UpdateModal.tsx           # 版本更新弹窗与顶栏更新徽章入口
 │   │   ├── RepoTabBar.tsx            # 顶部品牌锚点、多仓标签页与主题开关栏
 │   │   ├── TopBar.tsx                # 单仓 Sync (Fetch/Pull/Push) 与治理操作栏
 │   │   ├── CommitGraphPanel.tsx      # 多分支 DAG 图谱表格与筛选工具栏
@@ -187,17 +190,28 @@ cargo clippy --no-deps
 
 ---
 
-## 五、桌面端打包与安装分发
+## 五、桌面端打包与自动迭代发布
 
-当前 `src-tauri/tauri.conf.json` 已开启 `"bundle": { "active": true, "targets": "all" }`，执行发布构建后即可生成原生安装程序：
+### 1. 本地手动打包
+当前 `src-tauri/tauri.conf.json` 已开启 `"bundle": { "active": true, "createUpdaterArtifacts": true, "targets": "all" }`：
 
 ```powershell
 pnpm tauri build
 ```
 
-构建完成后，安装包会输出到以下目录（Windows x64）：
-- **NSIS 安装向导（推荐分发）**：`src-tauri/target/release/bundle/nsis/Git Branch Studio_0.1.0_x64-setup.exe`
-- **MSI 企业安装包**：`src-tauri/target/release/bundle/msi/Git Branch Studio_0.1.0_x64_en-US.msi`
-- **免安装绿色单文件可执行程序**：`src-tauri/target/release/git-branch-studio.exe`（需目标机器已有系统 WebView2，Win10/Win11 均默认内置）
+构建完成后，安装包输出到 `src-tauri/target/release/bundle/` 下：
+- **NSIS 安装向导（推荐分发）**：`src-tauri/target/release/bundle/nsis/Git Branch Studio_<version>_x64-setup.exe`
+- **MSI 企业安装包**：`src-tauri/target/release/bundle/msi/Git Branch Studio_<version>_x64_en-US.msi`
+- **免安装绿色单文件可执行程序**：`src-tauri/target/release/git-branch-studio.exe`
 
-可以将上述 `-setup.exe` 或 `.msi` 上传至团队内部文件服务器、GitLab Release 或网盘，团队成员下载后双击安装即可像普通桌面软件一样直接使用（无需安装 Node.js 或 Rust，目标电脑只需本地装有 Git 即可）。
+### 2. GitHub Actions 自动打包与推送更新
+已配置 `.github/workflows/release.yml` 与客户端自动更新（Ed25519 私钥存于 GitHub Secrets `TAURI_SIGNING_PRIVATE_KEY`）：
+1. 同步更新 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 中的版本号；
+2. 提交并推送 `v*` 标签即可触发云端自动编译、签名、发布 Release 与 `latest.json`：
+```powershell
+git add -A
+git commit -m "chore: release v0.2.0"
+git tag -a v0.2.0 -m "Release v0.2.0"
+git push origin main v0.2.0
+```
+3. 已安装 `v0.2.0` 及以上版本的电脑在启动或点击顶栏版本徽章后，会自动检测新版并一键下载签名包升级重启。

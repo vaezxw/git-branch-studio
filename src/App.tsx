@@ -28,7 +28,9 @@ import { RebuildTestModal } from "./components/RebuildTestModal";
 import { RepoTabBar } from "./components/RepoTabBar";
 import { ThemeSwitcher } from "./components/ThemeSwitcher";
 import { TopBar } from "./components/TopBar";
+import { UpdateBadgeButton, UpdateModal } from "./components/UpdateModal";
 import { useRepoStore } from "./stores/useRepoStore";
+import { useUpdateStore } from "./stores/useUpdateStore";
 import { CustomerMatrixView } from "./views/CustomerMatrixView";
 import { HotfixTrackerView } from "./views/HotfixTrackerView";
 import { MultiRepoOverview } from "./views/MultiRepoOverview";
@@ -59,6 +61,16 @@ export function App() {
   useEffect(() => {
     void restoreWorkspace();
   }, [restoreWorkspace]);
+
+  // 读取当前真实版本并在启动后静默检查一次远端更新
+  useEffect(() => {
+    const { initVersion, checkForUpdates } = useUpdateStore.getState();
+    void initVersion();
+    const timer = setTimeout(() => {
+      void checkForUpdates(true);
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, []);
 
   // 订阅 Rust 多仓库文件监听事件：refs 变动刷新全仓，index 变动仅轻量刷新工作区状态
   useEffect(() => {
@@ -125,11 +137,11 @@ export function App() {
             <span className="text-xs font-semibold tracking-tight text-slate-100">
               Git Branch Studio
             </span>
-            <span className="px-1.5 py-0.5 rounded-full bg-[#121721] border border-[#222C40] font-mono-code text-[10px] text-slate-400">
-              v0.1.0
-            </span>
           </div>
-          <ThemeSwitcher />
+          <div className="flex items-center gap-2">
+            <UpdateBadgeButton />
+            <ThemeSwitcher />
+          </div>
         </header>
       )}
 
@@ -347,6 +359,7 @@ export function App() {
       <RebuildTestModal />
       <BackupModal />
       <PlatformSettingsModal />
+      <UpdateModal />
 
       {toasts.length > 0 && (
         <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm">
