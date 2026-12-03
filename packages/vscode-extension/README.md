@@ -7,9 +7,9 @@
 - 在 Cursor / VS Code 按 `Ctrl + Shift + P` → `Extensions: Install from VSIX...`，选择 `git-branch-studio-*.vsix` 即可安装。
 - 或使用命令行：
   ```bash
-  cursor --install-extension git-branch-studio-0.3.4.vsix
+  cursor --install-extension git-branch-studio-<version>.vsix
   # 或
-  code --install-extension git-branch-studio-0.3.4.vsix
+  code --install-extension git-branch-studio-<version>.vsix
   ```
 
 ## 在线同步更新

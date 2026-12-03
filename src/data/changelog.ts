@@ -19,6 +19,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: "0.3.7",
+    date: "2026-12-03",
+    title: "扩展市场品牌图标补齐与多 AI 平台插件文档完善",
+    notes: `### 本版重点更新
+- **VS Code / Cursor 扩展市场图标补齐**：为 \`.vsix\` 扩展包补齐 \`media/icon.png\` 高清品牌图标配置，解决 Cursor / VS Code / Antigravity IDE 扩展列表与详情页显示默认占位图的问题，并统一扩展 README 安装命令示例。
+- **多 AI 平台接入文档全面更新**：重构 \`README.md\`，完整补充 Cursor、OpenAI Codex、Antigravity（反重力）、WorkBuddy 接入方式、全端在线自更新说明、15 个 MCP 工具清单及最新项目目录结构。`,
+  },
+  {
     version: "0.3.6",
     date: "2026-12-03",
     title: "全端插件在线同步更新、gbs upgrade 自升级与零限流 Release 清单",

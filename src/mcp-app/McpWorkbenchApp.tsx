@@ -182,7 +182,7 @@ export function McpWorkbenchApp() {
   }, []);
 
   useEffect(() => {
-    const app = new App({ name: "Git Branch Studio", version: "0.3.6" }, {});
+    const app = new App({ name: "Git Branch Studio", version: "0.3.7" }, {});
     appRef.current = app;
 
     app.ontoolinput = ({ arguments: args }) => {
