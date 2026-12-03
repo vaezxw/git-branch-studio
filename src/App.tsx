@@ -13,15 +13,25 @@ import {
 } from "lucide-react";
 import { useEffect } from "react";
 import {
+  getLaunchRepoArg,
+  isNativeBackendAvailable,
   isTauriRuntime,
+  isVscodeWebviewRuntime,
+  notifyWebviewReady,
+  subscribeGitOpProgress,
   subscribeRepoFsChange,
   subscribeRepoIndexChange,
+  subscribeWorkspaceRepos,
 } from "./api/tauri";
 import { AboutModal } from "./components/AboutModal";
 import { BackupModal } from "./components/BackupModal";
 import { BrandLogo } from "./components/BrandLogo";
 import { CommitDrawer } from "./components/CommitDrawer";
 import { CreateBranchModal } from "./components/CreateBranchModal";
+import {
+  GitOperationModal,
+  useGitOpModalStore,
+} from "./components/GitOperationModal";
 import { MergePreviewModal } from "./components/MergePreviewModal";
 import { PlatformSettingsModal } from "./components/PlatformSettingsModal";
 import { PullBranchModal } from "./components/PullBranchModal";
@@ -65,10 +75,20 @@ export function App() {
     loadDemoRepo,
   } = useRepoStore();
 
-  // 启动时自动恢复上次打开的多仓库标签页
+  // 启动时自动恢复上次打开的多仓库标签页，并检查 CLI / gbs:// 启动参数直开仓库
   useEffect(() => {
-    void restoreWorkspace();
-  }, [restoreWorkspace]);
+    void restoreWorkspace().then(async () => {
+      if (!isTauriRuntime()) return;
+      try {
+        const launchRepo = await getLaunchRepoArg();
+        if (launchRepo) {
+          await openRepo(launchRepo, false, true);
+        }
+      } catch {
+        // 忽略无效启动路径参数
+      }
+    });
+  }, [restoreWorkspace, openRepo]);
 
   // 读取当前真实版本并在启动后静默检查一次远端更新
   useEffect(() => {
@@ -129,7 +149,55 @@ export function App() {
     };
   }, [refreshRepo, loadWorkingStatus]);
 
-  const tauriMode = isTauriRuntime();
+  // 订阅 Rust Git 实时操作进度事件流（Pull/Push/Fetch/Commit/Checkout）
+  useEffect(() => {
+    let cancelled = false;
+    let unlistenProgress: (() => void) | null = null;
+
+    void subscribeGitOpProgress((ev) => {
+      useGitOpModalStore.getState().handleProgressEvent(ev);
+    }).then((fn) => {
+      if (cancelled) {
+        fn();
+      } else {
+        unlistenProgress = fn;
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      if (unlistenProgress) unlistenProgress();
+    };
+  }, []);
+
+  // 监听 VS Code / Cursor 扩展推送的当前工作区 Git 仓库列表并自动纳管打开
+  useEffect(() => {
+    if (!isVscodeWebviewRuntime()) return;
+    let unlistenWs: (() => void) | null = null;
+    void subscribeWorkspaceRepos(async (paths) => {
+      if (!Array.isArray(paths) || paths.length === 0) return;
+      const store = useRepoStore.getState();
+      const firstPath = paths[0];
+      if (!store.sessions[firstPath]) {
+        await store.openRepo(firstPath, false, true);
+      }
+      if (paths.length > 1) {
+        const currentManaged = useRepoStore.getState().managedRepoPaths;
+        const missing = paths.filter((p) => !currentManaged.includes(p));
+        if (missing.length > 0) {
+          await useRepoStore.getState().addReposToWorkspace(missing);
+        }
+      }
+    }).then((fn) => {
+      unlistenWs = fn;
+      notifyWebviewReady();
+    });
+    return () => {
+      if (unlistenWs) unlistenWs();
+    };
+  }, []);
+
+  const tauriMode = isNativeBackendAvailable();
   const isOverview = activeRepoPath === "__overview__";
   const showTabBar =
     openedRepoPaths.length > 0 || managedRepoPaths.length > 0 || isOverview;
@@ -371,6 +439,7 @@ export function App() {
       <UpdateModal />
       <AboutModal />
       <UninstallModal />
+      <GitOperationModal />
 
       {toasts.length > 0 && (
         <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm">

@@ -1,11 +1,7 @@
 pub mod commands;
-pub mod git;
-pub mod platform;
-pub mod watcher;
-pub mod workflow;
 
-use crate::git::worktree::RepoLockRegistry;
-use crate::watcher::RepoWatcherState;
+use gbs_core::git::worktree::RepoLockRegistry;
+use gbs_core::watcher::RepoWatcherState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -54,6 +50,7 @@ pub fn run() {
             commands::batch_create_branch,
             commands::get_commit_graph,
             commands::get_repo_summaries,
+            commands::get_launch_repo_arg,
             commands::get_uninstall_info,
             commands::uninstall_client,
         ])

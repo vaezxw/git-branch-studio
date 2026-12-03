@@ -1,0 +1,17 @@
+[package]
+name = "gbs-cli"
+version = "0.3.4"
+description = "Git Branch Studio 原生 CLI 与 MCP Server（支持 Cursor / Codex / Antigravity / WorkBuddy）"
+authors = ["Git Branch Studio"]
+edition = "2021"
+
+[[bin]]
+name = "gbs"
+path = "src/main.rs"
+
+[dependencies]
+gbs-core = { path = "../gbs-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "sync", "time"] }
+regex = "1"

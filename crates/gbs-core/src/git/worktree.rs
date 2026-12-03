@@ -1,11 +1,40 @@
 use crate::git::executor::GitExecutor;
 use std::collections::HashMap;
+use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
-use tokio::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
-/// 按仓库根目录维护写操作互斥锁，防止并发修改 .git/index.lock
+/// 跨进程 + 进程内双层仓库写锁守卫，Drop 时自动释放文件锁与进程内互斥锁
+pub struct RepoWriteGuard {
+    _in_proc: OwnedMutexGuard<()>,
+    _lock_file: File,
+}
+
+fn fnv1a_64(input: &str) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in input.as_bytes() {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn normalize_repo_key(repo_path: &str) -> String {
+    let trimmed = repo_path.trim().replace('\\', "/");
+    let canonical = std::fs::canonicalize(Path::new(repo_path))
+        .ok()
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or(trimmed);
+    let cleaned = canonical
+        .strip_prefix("//?/")
+        .unwrap_or(&canonical)
+        .trim_end_matches('/');
+    cleaned.to_lowercase()
+}
+
+/// 按仓库根目录维护进程内与跨进程写操作互斥锁，防止多客户端并发修改 .git/index.lock
 #[derive(Default)]
 pub struct RepoLockRegistry {
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
@@ -13,12 +42,61 @@ pub struct RepoLockRegistry {
 
 impl RepoLockRegistry {
     pub async fn lock_for(&self, repo_path: &str) -> Arc<Mutex<()>> {
-        let key = repo_path.replace('\\', "/").to_lowercase();
+        let key = normalize_repo_key(repo_path);
         let mut guard = self.locks.lock().await;
         guard
             .entry(key)
             .or_insert_with(|| Arc::new(Mutex::new(())))
             .clone()
+    }
+
+    /// 获取进程内互斥锁 + 跨进程文件排他锁（支持 30 秒超时保护）
+    pub async fn acquire_write_lock(&self, repo_path: &str) -> Result<RepoWriteGuard, String> {
+        let key = normalize_repo_key(repo_path);
+        let mutex = {
+            let mut guard = self.locks.lock().await;
+            guard
+                .entry(key.clone())
+                .or_insert_with(|| Arc::new(Mutex::new(())))
+                .clone()
+        };
+        let in_proc = mutex.lock_owned().await;
+
+        let locks_dir = std::env::temp_dir().join("git-branch-studio-locks");
+        std::fs::create_dir_all(&locks_dir)
+            .map_err(|e| format!("创建跨进程仓库锁目录失败: {}", e))?;
+        let lock_path = locks_dir.join(format!("{:016x}.lock", fnv1a_64(&key)));
+
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .map_err(|e| format!("打开仓库写锁文件失败: {}", e))?;
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            match file.try_lock() {
+                Ok(()) => {
+                    return Ok(RepoWriteGuard {
+                        _in_proc: in_proc,
+                        _lock_file: file,
+                    });
+                }
+                Err(TryLockError::WouldBlock) => {
+                    if Instant::now() >= deadline {
+                        return Err(format!(
+                            "等待仓库写锁超时（30s）：可能有另一个 Git Branch Studio 客户端或 AI 工具正在修改 `{}`",
+                            repo_path
+                        ));
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                Err(TryLockError::Error(e)) => {
+                    return Err(format!("获取跨进程仓库写锁失败: {}", e));
+                }
+            }
+        }
     }
 }
 

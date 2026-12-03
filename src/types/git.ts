@@ -335,9 +335,24 @@ export interface PullBranchOptions {
 }
 
 export interface PullBranchResult {
+  ok: boolean;
   message: string;
   hasConflicts: boolean;
   conflictFiles: string[];
+  logs: string[];
+}
+
+export interface GitOpResult {
+  ok: boolean;
+  message: string;
+  logs: string[];
+}
+
+export interface GitProgressEvent {
+  opId: string;
+  stage: string;
+  percent: number | null;
+  line: string;
 }
 
 export interface RepoSummaryItem {

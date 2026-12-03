@@ -1,5 +1,6 @@
 node_modules
 dist
+dist-mcp
 dist-ssr
 *.local
 *.log
@@ -8,3 +9,10 @@ dist-ssr
 .DS_Store
 src-tauri/target
 src-tauri/gen
+/target
+packages/vscode-extension/node_modules
+packages/vscode-extension/pnpm-lock.yaml
+packages/vscode-extension/out
+packages/vscode-extension/bin
+packages/vscode-extension/media/webview
+packages/vscode-extension/*.vsix

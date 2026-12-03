@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   ArrowDownToLine,
+  Check,
   ChevronDown,
   Cloud,
   GitBranch,
@@ -11,7 +12,8 @@ import {
   ShieldAlert,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useRepoStore } from "../stores/useRepoStore";
 import type { RemoteBranchInfo, RemoteInfo } from "../types/git";
 import {
@@ -46,7 +48,16 @@ export function PullBranchModal() {
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [branchSearch, setBranchSearch] = useState("");
+  const [dropdownPos, setDropdownPos] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    width: number;
+    openUpward: boolean;
+  }>({ top: 0, left: 0, width: 320, openUpward: false });
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const branchBtnRef = useRef<HTMLButtonElement>(null);
+  const dropdownMenuRef = useRef<HTMLDivElement>(null);
   const lastInitKeyRef = useRef<string | null>(null);
 
   const remotes: RemoteInfo[] = useMemo(() => {
@@ -139,20 +150,59 @@ export function PullBranchModal() {
     remoteNames,
   ]);
 
-  // 点击下拉外部关闭搜索选择面板
+  const updateDropdownPos = useCallback(() => {
+    const el = branchBtnRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUpward = spaceBelow < 260 && rect.top > spaceBelow;
+    const width = Math.max(rect.width, 320);
+    const left = Math.min(
+      Math.max(8, rect.left),
+      Math.max(8, window.innerWidth - width - 8)
+    );
+    if (openUpward) {
+      setDropdownPos({
+        bottom: window.innerHeight - rect.top + 6,
+        left,
+        width,
+        openUpward: true,
+      });
+    } else {
+      setDropdownPos({
+        top: rect.bottom + 6,
+        left,
+        width,
+        openUpward: false,
+      });
+    }
+  }, []);
+
+  // 点击下拉外部关闭搜索选择面板，并动态保持 Portal 定位
   useEffect(() => {
     if (!dropdownOpen) return;
+    updateDropdownPos();
+
     const handleMouseDown = (e: MouseEvent) => {
-      if (
-        dropdownRef.current &&
-        !dropdownRef.current.contains(e.target as Node)
-      ) {
-        setDropdownOpen(false);
-      }
+      const target = e.target as Node;
+      if (dropdownRef.current?.contains(target)) return;
+      if (dropdownMenuRef.current?.contains(target)) return;
+      setDropdownOpen(false);
+    };
+    const handleScroll = (e: Event) => {
+      const target = e.target as Node | null;
+      if (target && dropdownMenuRef.current?.contains(target)) return;
+      updateDropdownPos();
     };
     window.addEventListener("mousedown", handleMouseDown);
-    return () => window.removeEventListener("mousedown", handleMouseDown);
-  }, [dropdownOpen]);
+    window.addEventListener("resize", updateDropdownPos);
+    window.addEventListener("scroll", handleScroll, true);
+    return () => {
+      window.removeEventListener("mousedown", handleMouseDown);
+      window.removeEventListener("resize", updateDropdownPos);
+      window.removeEventListener("scroll", handleScroll, true);
+    };
+  }, [dropdownOpen, updateDropdownPos]);
 
   // Esc 优先关闭下拉，其次关闭弹窗
   useEffect(() => {
@@ -324,6 +374,7 @@ export function PullBranchModal() {
             <div className="flex items-stretch gap-2">
               <div className="relative flex-1 min-w-0">
                 <button
+                  ref={branchBtnRef}
                   type="button"
                   disabled={pullingBranch || remotes.length === 0}
                   onClick={() => setDropdownOpen((v) => !v)}
@@ -338,7 +389,7 @@ export function PullBranchModal() {
                             sourceRoleMeta?.accentColor ?? "#64748b",
                         }}
                       />
-                      <span className="font-mono-code text-slate-100 truncate">
+                      <span className="font-mono-code font-medium text-slate-100 truncate">
                         {selectedRemoteBranch}
                       </span>
                       {sourceRoleMeta && (
@@ -362,102 +413,132 @@ export function PullBranchModal() {
                   />
                 </button>
 
-                {/* 下拉搜索面板 */}
-                {dropdownOpen && (
-                  <div
-                    className="gbs-popover gbs-animate-popover absolute left-0 right-0 top-10 z-30 rounded-xl bg-[#0F141D] border border-[#2D3B55] shadow-2xl overflow-hidden"
-                    style={{ transformOrigin: "top center" }}
-                  >
-                    <div className="p-2 border-b border-[#1E2636] flex items-center gap-1.5 bg-[#141B29]">
-                      <Search className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                      <input
-                        type="text"
-                        autoFocus
-                        value={branchSearch}
-                        onChange={(e) => setBranchSearch(e.target.value)}
-                        placeholder={`搜索 ${selectedRemote} 的分支或提交...`}
-                        className="w-full bg-transparent text-xs text-slate-100 placeholder-slate-500 focus:outline-none"
-                      />
-                      {branchSearch && (
-                        <button
-                          type="button"
-                          onClick={() => setBranchSearch("")}
-                          className="text-slate-500 hover:text-slate-300 cursor-pointer"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      )}
-                    </div>
-                    <div className="max-h-56 overflow-y-auto py-1">
-                      {filteredRemoteBranches.length === 0 ? (
-                        <div className="px-3 py-4 text-center text-[11px] text-slate-500">
-                          {branchesOfRemote.length === 0
-                            ? "未找到远端分支，请点击右侧「刷新」执行 Fetch"
-                            : "没有匹配的远端分支"}
-                        </div>
-                      ) : (
-                        filteredRemoteBranches.map((rb) => {
-                          const meta = getRoleMeta(rb.role);
-                          const isChosen = rb.shortName === selectedRemoteBranch;
-                          const rbDeny = checkFlowRuleClient(
-                            rb.role,
-                            localRole,
-                            snapshot.config
-                          );
-                          return (
-                            <button
-                              key={rb.name}
-                              type="button"
-                              onClick={() => {
-                                setSelectedRemoteBranch(rb.shortName);
-                                setDropdownOpen(false);
-                              }}
-                              className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
-                                isChosen
-                                  ? "bg-cyan-500/15 text-cyan-100"
-                                  : "hover:bg-[#172030] text-slate-200"
-                              }`}
-                            >
-                              <div className="min-w-0 flex-1 space-y-0.5">
-                                <div className="flex items-center gap-1.5">
-                                  <span
-                                    className="w-1.5 h-1.5 rounded-full shrink-0"
-                                    style={{ backgroundColor: meta.accentColor }}
-                                  />
-                                  <span className="font-mono-code font-medium truncate">
-                                    {rb.shortName}
+                {/* 下拉搜索面板（Portal 到 body 彻底避免嵌套模糊透底重影） */}
+                {dropdownOpen &&
+                  createPortal(
+                    <div
+                      ref={dropdownMenuRef}
+                      className="gbs-popover gbs-animate-popover fixed z-[10000] rounded-xl bg-[#0F141D] border border-[#2D3B55] shadow-2xl overflow-hidden text-xs"
+                      style={{
+                        top: dropdownPos.openUpward
+                          ? undefined
+                          : `${dropdownPos.top}px`,
+                        bottom: dropdownPos.openUpward
+                          ? `${dropdownPos.bottom}px`
+                          : undefined,
+                        left: `${dropdownPos.left}px`,
+                        width: `${dropdownPos.width}px`,
+                        transformOrigin: dropdownPos.openUpward
+                          ? "bottom center"
+                          : "top center",
+                      }}
+                    >
+                      <div className="p-2 border-b border-[#1E2636] flex items-center gap-1.5 bg-[#141B29]">
+                        <Search className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                        <input
+                          type="text"
+                          autoFocus
+                          value={branchSearch}
+                          onChange={(e) => setBranchSearch(e.target.value)}
+                          placeholder={`搜索 ${selectedRemote} 的分支或提交...`}
+                          className="w-full bg-transparent text-xs text-slate-100 placeholder-slate-500 focus:outline-none"
+                        />
+                        {branchSearch && (
+                          <button
+                            type="button"
+                            onClick={() => setBranchSearch("")}
+                            className="text-slate-500 hover:text-slate-300 cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                      <div className="max-h-56 overflow-y-auto p-1 space-y-0.5">
+                        {filteredRemoteBranches.length === 0 ? (
+                          <div className="px-3 py-4 text-center text-[11px] text-slate-500">
+                            {branchesOfRemote.length === 0
+                              ? "未找到远端分支，请点击右侧「刷新」执行 Fetch"
+                              : "没有匹配的远端分支"}
+                          </div>
+                        ) : (
+                          filteredRemoteBranches.map((rb) => {
+                            const meta = getRoleMeta(rb.role);
+                            const isChosen =
+                              rb.shortName === selectedRemoteBranch;
+                            const rbDeny = checkFlowRuleClient(
+                              rb.role,
+                              localRole,
+                              snapshot.config
+                            );
+                            return (
+                              <button
+                                key={rb.name}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedRemoteBranch(rb.shortName);
+                                  setDropdownOpen(false);
+                                }}
+                                className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                  isChosen
+                                    ? "bg-cyan-500/18 text-cyan-300"
+                                    : "hover:bg-[#172030] text-slate-100"
+                                }`}
+                              >
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="flex items-center gap-1.5">
+                                    <span
+                                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                                      style={{
+                                        backgroundColor: meta.accentColor,
+                                      }}
+                                    />
+                                    <span
+                                      className={`font-mono-code font-semibold truncate ${
+                                        isChosen
+                                          ? "text-cyan-300"
+                                          : "text-slate-100"
+                                      }`}
+                                    >
+                                      {rb.shortName}
+                                    </span>
+                                    {rb.shortName === currentLocalBranch && (
+                                      <span className="px-1.5 py-0 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px] shrink-0">
+                                        同名分支
+                                      </span>
+                                    )}
+                                    {rbDeny && (
+                                      <span className="px-1.5 py-0 rounded bg-rose-500/15 border border-rose-500/30 text-rose-300 text-[10px] shrink-0">
+                                        规范禁止
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-[10px] text-slate-500 truncate pl-3">
+                                    {rb.commitHash} ·{" "}
+                                    {rb.subject || "(无提交信息)"}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <span className="text-[10px] text-slate-500">
+                                    {formatRelativeTime(rb.commitTime)}
                                   </span>
-                                  {rb.shortName === currentLocalBranch && (
-                                    <span className="px-1.5 py-0 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px] shrink-0">
-                                      同名分支
-                                    </span>
-                                  )}
-                                  {rbDeny && (
-                                    <span className="px-1.5 py-0 rounded bg-rose-500/15 border border-rose-500/30 text-rose-300 text-[10px] shrink-0">
-                                      规范禁止
-                                    </span>
+                                  {isChosen && (
+                                    <Check className="w-3.5 h-3.5 text-cyan-400" />
                                   )}
                                 </div>
-                                <div className="text-[10px] text-slate-500 truncate pl-3">
-                                  {rb.commitHash} · {rb.subject || "(无提交信息)"}
-                                </div>
-                              </div>
-                              <span className="text-[10px] text-slate-500 shrink-0">
-                                {formatRelativeTime(rb.commitTime)}
-                              </span>
-                            </button>
-                          );
-                        })
-                      )}
-                    </div>
-                  </div>
-                )}
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>,
+                    document.body
+                  )}
               </div>
 
               <button
                 type="button"
                 disabled={fetchingRemote || pullingBranch || isDemoMode || remotes.length === 0}
-                onClick={() => void fetchAllRemote(snapshot.repoPath, selectedRemote)}
+                onClick={() => void fetchAllRemote(snapshot.repoPath, selectedRemote, true)}
                 className="px-3 h-9 rounded-lg bg-[#161D2B] hover:bg-[#1E2738] border border-[#263147] text-slate-200 flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-40 transition-colors"
                 title={`立即执行 git fetch ${selectedRemote} --prune 刷新远端分支列表`}
               >

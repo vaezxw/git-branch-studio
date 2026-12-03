@@ -1,4 +1,4 @@
-name: Release Desktop App
+name: Release Desktop App & AI Plugins
 
 on:
   push:
@@ -35,7 +35,7 @@ jobs:
       - name: Rust cache (read-only from main)
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: "./src-tauri -> target"
+          workspaces: ". -> target"
           lookup-only: true
 
       - name: Install dependencies
@@ -53,8 +53,119 @@ jobs:
             ## Git Branch Studio v__VERSION__
 
             ### 更新与安装方式
-            - **已安装旧版用户（v0.2.0 起）**：直接打开客户端或点击右上角版本徽章即可一键在线检查、校验签名并自动重启完成升级。
-            - **首次安装（Windows x64）**：下载下方 `*-setup.exe` 安装向导双击安装，本软件自动保留已有分组、配置与凭据。
+            - **已安装旧版桌面端（v0.2.0 起）**：直接打开客户端或点击右上角版本徽章即可一键在线检查、校验签名并自动重启完成升级。
+            - **首次安装桌面端（Windows x64）**：下载下方 `*-setup.exe` 安装向导双击安装，自动保留已有分组、配置与凭据。
+            - **Cursor / VS Code 扩展**：下载下方 `git-branch-studio-*.vsix`（已内置 Win/macOS/Linux `gbs` 引擎），在扩展栏选择 **Install from VSIX...** 即可。
+            - **AI CLI / Antigravity / Codex / WorkBuddy**：下载对应平台 `gbs-*` 单文件后执行 `gbs setup` 一键接入。
             - **完整更新日志**：前往 [GitHub Release v__VERSION__](https://github.com/vaezxw/git-branch-studio/releases/tag/v__VERSION__) 查看源码改动与界面预览。
           releaseDraft: false
           prerelease: false
+
+  build-gbs-cli:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bin_name: gbs-win32-x64.exe
+            src_bin: gbs.exe
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            bin_name: gbs-darwin-arm64
+            src_bin: gbs
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            bin_name: gbs-darwin-x64
+            src_bin: gbs
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            bin_name: gbs-linux-x64
+            src_bin: gbs
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "pnpm"
+
+      - name: Install Rust target
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Install frontend deps & build embedded MCP App
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build:mcp-app
+
+      - name: Build gbs-cli release binary
+        run: cargo build --release -p gbs-cli --target ${{ matrix.target }}
+
+      - name: Stage binary artifact
+        shell: bash
+        run: |
+          mkdir -p staging
+          cp "target/${{ matrix.target }}/release/${{ matrix.src_bin }}" "staging/${{ matrix.bin_name }}"
+
+      - name: Upload gbs binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.bin_name }}
+          path: staging/${{ matrix.bin_name }}
+
+  publish-plugin-artifacts:
+    needs: [publish-tauri, build-gbs-cli]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "pnpm"
+
+      - name: Download all platform gbs binaries
+        uses: actions/download-artifact@v4
+        with:
+          path: gbs-bins
+          merge-multiple: true
+
+      - name: Build webview & package universal VSIX
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build:webview
+          mkdir -p packages/vscode-extension/bin
+          cp gbs-bins/gbs-* packages/vscode-extension/bin/
+          chmod +x packages/vscode-extension/bin/gbs-darwin-* packages/vscode-extension/bin/gbs-linux-*
+          cd packages/vscode-extension
+          pnpm install --no-frozen-lockfile
+          pnpm run compile
+          npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository
+
+      - name: Upload VSIX and standalone gbs binaries to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ github.ref_name }}" \
+            packages/vscode-extension/*.vsix \
+            gbs-bins/gbs-* \
+            --clobber

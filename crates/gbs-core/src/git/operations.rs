@@ -122,8 +122,7 @@ pub async fn execute_merge(
     no_ff: bool,
     push_after: bool,
 ) -> Result<MergeExecuteResult, String> {
-    let mutex = locks.lock_for(raw_path).await;
-    let _guard = mutex.lock().await;
+    let _guard = locks.acquire_write_lock(raw_path).await?;
 
     let repo_path = Path::new(raw_path);
     let (config, _) = load_workflow_config(repo_path)?;
@@ -214,8 +213,7 @@ pub async fn rebuild_integration_branch(
     dry_run: bool,
     push_force: bool,
 ) -> Result<RebuildTestResult, String> {
-    let mutex = locks.lock_for(raw_path).await;
-    let _guard = mutex.lock().await;
+    let _guard = locks.acquire_write_lock(raw_path).await?;
 
     let repo_path = Path::new(raw_path);
     let (config, _) = load_workflow_config(repo_path)?;
@@ -343,8 +341,7 @@ pub async fn sync_hotfix_batch(
     target_branches: &[String],
     push_after: bool,
 ) -> Result<BatchHotfixSyncResult, String> {
-    let mutex = locks.lock_for(raw_path).await;
-    let _guard = mutex.lock().await;
+    let _guard = locks.acquire_write_lock(raw_path).await?;
 
     let repo_path = Path::new(raw_path);
     let mut outcomes = Vec::new();
@@ -560,8 +557,7 @@ pub async fn rollback_backup(
     backup_ref: &str,
     target_branch: &str,
 ) -> Result<String, String> {
-    let mutex = locks.lock_for(raw_path).await;
-    let _guard = mutex.lock().await;
+    let _guard = locks.acquire_write_lock(raw_path).await?;
 
     let repo_path = Path::new(raw_path);
     let oid_out = GitExecutor::run(repo_path, &["rev-parse", "--verify", backup_ref])
@@ -600,8 +596,18 @@ pub async fn batch_fetch_repositories(
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| raw_path.clone());
 
-        let mutex = locks.lock_for(raw_path).await;
-        let _guard = mutex.lock().await;
+        let _guard = match locks.acquire_write_lock(raw_path).await {
+            Ok(g) => g,
+            Err(e) => {
+                results.push(BatchRepoOpItem {
+                    repo_path: raw_path.clone(),
+                    repo_name,
+                    ok: false,
+                    message: e,
+                });
+                continue;
+            }
+        };
 
         match GitExecutor::run(path, &["fetch", "--all", "--prune"]).await {
             Ok(_) => results.push(BatchRepoOpItem {
@@ -662,8 +668,18 @@ pub async fn batch_create_branch(
             continue;
         }
 
-        let mutex = locks.lock_for(raw_path).await;
-        let _guard = mutex.lock().await;
+        let _guard = match locks.acquire_write_lock(raw_path).await {
+            Ok(g) => g,
+            Err(e) => {
+                results.push(BatchRepoOpItem {
+                    repo_path: raw_path.clone(),
+                    repo_name,
+                    ok: false,
+                    message: e,
+                });
+                continue;
+            }
+        };
 
         let base = match base_branch_override {
             Some(b) if !b.trim().is_empty() => b.trim().to_string(),

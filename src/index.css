@@ -277,6 +277,7 @@ button:not(:disabled):active {
 :root[data-theme="light"] .bg-\[\#141B29\],
 :root[data-theme="light"] .bg-\[\#141B29\]\/70,
 :root[data-theme="light"] .bg-\[\#141A26\],
+:root[data-theme="light"] .bg-\[\#141A26\]\/60,
 :root[data-theme="light"] .bg-\[\#141A26\]\/70,
 :root[data-theme="light"] .bg-\[\#101622\],
 :root[data-theme="light"] .bg-\[\#131924\],
@@ -440,22 +441,23 @@ button:not(:disabled):active {
 :root[data-theme="liquid-glass"] .gbs-popover {
   background: linear-gradient(
     155deg,
-    rgba(255, 255, 255, 0.88) 0%,
-    rgba(245, 250, 255, 0.78) 100%
+    rgba(255, 255, 255, 0.95) 0%,
+    rgba(245, 250, 255, 0.91) 100%
   );
-  backdrop-filter: blur(36px) saturate(220%);
-  -webkit-backdrop-filter: blur(36px) saturate(220%);
-  border-color: rgba(255, 255, 255, 0.88) !important;
+  backdrop-filter: blur(36px) saturate(210%);
+  -webkit-backdrop-filter: blur(36px) saturate(210%);
+  border-color: rgba(255, 255, 255, 0.92) !important;
   box-shadow:
-    0 0 0 1px rgba(15, 23, 42, 0.09),
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.98),
+    0 0 0 1px rgba(15, 23, 42, 0.1),
+    inset 0 1.5px 0 rgba(255, 255, 255, 1),
     inset 0 -1px 0 rgba(255, 255, 255, 0.45),
-    0 24px 60px -12px rgba(15, 23, 42, 0.22);
+    0 24px 60px -12px rgba(15, 23, 42, 0.24);
 }
 
 :root[data-theme="liquid-glass"] .bg-\[\#141B29\],
 :root[data-theme="liquid-glass"] .bg-\[\#141B29\]\/70,
 :root[data-theme="liquid-glass"] .bg-\[\#141A26\],
+:root[data-theme="liquid-glass"] .bg-\[\#141A26\]\/60,
 :root[data-theme="liquid-glass"] .bg-\[\#141A26\]\/70,
 :root[data-theme="liquid-glass"] .bg-\[\#101622\],
 :root[data-theme="liquid-glass"] .bg-\[\#131924\],

@@ -1,29 +1,60 @@
-use crate::git::analyzer::{
+use gbs_core::git::analyzer::{
     self, CommitItem, HotfixSyncReport, MergePreviewResult, RepoSnapshot, RepoSummaryItem,
     ScannedRepoItem,
 };
-use crate::git::executor::GitExecutor;
-use crate::git::operations::{
+use gbs_core::git::executor::{GitExecutor, GitOpResult, GitProgressEvent, ProgressSink, SharedProgressSink};
+use gbs_core::git::operations::{
     self, BackupSnapshot, BatchHotfixSyncResult, BatchRepoOpItem, MergeExecuteResult,
     RebuildTestResult,
 };
-use crate::git::workbench::{
+use gbs_core::git::workbench::{
     self, CommitDetail, CommitGraphResponse, FileDiffView, PullBranchOptions, PullBranchResult,
     WorkingTreeStatus,
 };
-use crate::git::worktree::RepoLockRegistry;
-use crate::platform::{
+use gbs_core::git::worktree::RepoLockRegistry;
+use gbs_core::platform::{
     self, CreateMrRequest, MergeRequestInfo, PlatformAccount, RemoteMrSyncResult,
     SaveAccountPayload,
 };
-use crate::watcher::RepoWatcherState;
-use crate::workflow::config::{load_workflow_config, save_workflow_config};
+use gbs_core::watcher::{RepoWatchEvent, RepoWatcherState, WatchEventSink};
+use gbs_core::workflow::config::{load_workflow_config, save_workflow_config};
 use serde::Serialize;
-use std::path::Path;
-use tauri::{AppHandle, Manager, State};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
+
+struct TauriProgressSink(AppHandle);
+
+impl ProgressSink for TauriProgressSink {
+    fn emit_progress(&self, event: GitProgressEvent) {
+        let _ = self.0.emit("git://op-progress", event);
+    }
+}
+
+fn make_progress_sink(app: &AppHandle) -> SharedProgressSink {
+    Arc::new(TauriProgressSink(app.clone()))
+}
+
+fn resolve_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map_err(|e| format!("获取应用数据目录失败: {}", e))
+}
+
+fn make_watch_sink(app: &AppHandle) -> WatchEventSink {
+    let app_handle = app.clone();
+    Arc::new(move |ev: RepoWatchEvent| match ev {
+        RepoWatchEvent::RefsChanged(repo) => {
+            let _ = app_handle.emit("repo-fs-changed", &repo);
+        }
+        RepoWatchEvent::IndexChanged(repo) => {
+            let _ = app_handle.emit("repo-index-changed", &repo);
+        }
+    })
+}
 
 #[tauri::command]
 pub async fn open_repository(
@@ -32,7 +63,7 @@ pub async fn open_repository(
     repo_path: String,
 ) -> Result<RepoSnapshot, String> {
     let snapshot = analyzer::inspect_repository(&repo_path).await?;
-    watcher.watch_repo(&app, &snapshot.repo_path);
+    watcher.watch_repo(make_watch_sink(&app), &snapshot.repo_path);
     Ok(snapshot)
 }
 
@@ -76,35 +107,72 @@ pub async fn create_workflow_branch(
     checkout: bool,
     push_to_remote: bool,
 ) -> Result<(), String> {
-    let mutex = locks.lock_for(&repo_path).await;
-    let _guard = mutex.lock().await;
+    let _guard = locks.acquire_write_lock(&repo_path).await?;
     analyzer::create_workflow_branch(&repo_path, &branch_name, &base_branch, checkout, push_to_remote)
         .await
 }
 
 #[tauri::command]
 pub async fn push_branch_to_remote(
+    app: AppHandle,
     locks: State<'_, RepoLockRegistry>,
     repo_path: String,
     branch_name: String,
-) -> Result<(), String> {
-    let mutex = locks.lock_for(&repo_path).await;
-    let _guard = mutex.lock().await;
-    GitExecutor::run(Path::new(&repo_path), &["push", "-u", "origin", branch_name.trim()])
-        .await
-        .map_err(|e| format!("推送分支 `{}` 到 origin 失败: {}", branch_name, e))?;
-    Ok(())
+    op_id: Option<String>,
+) -> Result<GitOpResult, String> {
+    let _guard = locks.acquire_write_lock(&repo_path).await?;
+    let trimmed = branch_name.trim();
+    let (out, logs) = GitExecutor::run_streaming_raw(
+        Some(make_progress_sink(&app)),
+        op_id.as_deref(),
+        Path::new(&repo_path),
+        &["push", "--progress", "-u", "origin", trimmed],
+    )
+    .await
+    .map_err(|e| format!("启动推送失败: {}", e))?;
+
+    if out.exit_code == 0 {
+        let up_to_date = out.stderr.contains("Everything up-to-date");
+        let msg = if up_to_date {
+            format!("远端 origin/{} 已是最新，无需额外推送", trimmed)
+        } else {
+            format!("已成功将分支 `{}` 推送至 origin/{}", trimmed, trimmed)
+        };
+        Ok(GitOpResult {
+            ok: true,
+            message: msg,
+            logs,
+        })
+    } else {
+        let detail = if !out.stderr.trim().is_empty() {
+            out.stderr.trim().to_string()
+        } else {
+            out.stdout.trim().to_string()
+        };
+        Ok(GitOpResult {
+            ok: false,
+            message: format!("推送分支 `{}` 到 origin 失败: {}", trimmed, detail),
+            logs,
+        })
+    }
 }
 
 #[tauri::command]
 pub async fn fetch_remote(
+    app: AppHandle,
     locks: State<'_, RepoLockRegistry>,
     repo_path: String,
     remote_name: Option<String>,
-) -> Result<String, String> {
-    let mutex = locks.lock_for(&repo_path).await;
-    let _guard = mutex.lock().await;
-    analyzer::fetch_remote(&repo_path, remote_name.as_deref()).await
+    op_id: Option<String>,
+) -> Result<GitOpResult, String> {
+    let _guard = locks.acquire_write_lock(&repo_path).await?;
+    analyzer::fetch_remote_streaming(
+        Some(make_progress_sink(&app)),
+        op_id.as_deref(),
+        &repo_path,
+        remote_name.as_deref(),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -184,7 +252,8 @@ pub async fn rollback_backup(
 
 #[tauri::command]
 pub async fn list_platform_accounts(app: AppHandle) -> Result<Vec<PlatformAccount>, String> {
-    platform::load_accounts(&app)
+    let data_dir = resolve_data_dir(&app)?;
+    platform::load_accounts(&data_dir)
 }
 
 #[tauri::command]
@@ -192,12 +261,14 @@ pub async fn save_platform_account(
     app: AppHandle,
     payload: SaveAccountPayload,
 ) -> Result<PlatformAccount, String> {
-    platform::save_account(&app, payload).await
+    let data_dir = resolve_data_dir(&app)?;
+    platform::save_account(&data_dir, payload).await
 }
 
 #[tauri::command]
 pub async fn delete_platform_account(app: AppHandle, account_id: String) -> Result<(), String> {
-    platform::remove_account(&app, &account_id)
+    let data_dir = resolve_data_dir(&app)?;
+    platform::remove_account(&data_dir, &account_id)
 }
 
 #[tauri::command]
@@ -205,6 +276,7 @@ pub async fn fetch_remote_mrs(
     app: AppHandle,
     repo_path: String,
 ) -> Result<RemoteMrSyncResult, String> {
+    let data_dir = resolve_data_dir(&app)?;
     let remote_url = GitExecutor::run_raw(Path::new(&repo_path), &["remote", "get-url", "origin"])
         .await
         .ok()
@@ -217,7 +289,7 @@ pub async fn fetch_remote_mrs(
             }
         });
 
-    platform::fetch_repo_merge_requests(&app, remote_url.as_deref()).await
+    platform::fetch_repo_merge_requests(&data_dir, remote_url.as_deref()).await
 }
 
 #[tauri::command]
@@ -227,14 +299,14 @@ pub async fn create_remote_mr(
     repo_path: String,
     request: CreateMrRequest,
 ) -> Result<MergeRequestInfo, String> {
-    let mutex = locks.lock_for(&repo_path).await;
-    let _guard = mutex.lock().await;
+    let data_dir = resolve_data_dir(&app)?;
+    let _guard = locks.acquire_write_lock(&repo_path).await?;
 
     let remote_url = GitExecutor::run(Path::new(&repo_path), &["remote", "get-url", "origin"])
         .await
         .map_err(|e| format!("读取远端 origin 地址失败: {}", e))?;
 
-    platform::create_remote_mr(&app, Path::new(&repo_path), remote_url.trim(), &request).await
+    platform::create_remote_mr(&data_dir, Path::new(&repo_path), remote_url.trim(), &request).await
 }
 
 #[tauri::command]
@@ -337,31 +409,60 @@ pub async fn discard_files(
 
 #[tauri::command]
 pub async fn commit_changes(
+    app: AppHandle,
     locks: State<'_, RepoLockRegistry>,
     repo_path: String,
     message: String,
     amend: bool,
     push_after: bool,
-) -> Result<String, String> {
-    workbench::commit_changes(&locks, &repo_path, &message, amend, push_after).await
+    op_id: Option<String>,
+) -> Result<GitOpResult, String> {
+    workbench::commit_changes(
+        Some(make_progress_sink(&app)),
+        op_id.as_deref(),
+        &locks,
+        &repo_path,
+        &message,
+        amend,
+        push_after,
+    )
+    .await
 }
 
 #[tauri::command]
 pub async fn checkout_branch(
+    app: AppHandle,
     locks: State<'_, RepoLockRegistry>,
     repo_path: String,
     branch_name: String,
-) -> Result<String, String> {
-    workbench::checkout_branch(&locks, &repo_path, &branch_name).await
+    op_id: Option<String>,
+) -> Result<GitOpResult, String> {
+    workbench::checkout_branch(
+        Some(make_progress_sink(&app)),
+        op_id.as_deref(),
+        &locks,
+        &repo_path,
+        &branch_name,
+    )
+    .await
 }
 
 #[tauri::command]
 pub async fn pull_branch(
+    app: AppHandle,
     locks: State<'_, RepoLockRegistry>,
     repo_path: String,
     options: PullBranchOptions,
+    op_id: Option<String>,
 ) -> Result<PullBranchResult, String> {
-    workbench::pull_branch(&locks, &repo_path, options).await
+    workbench::pull_branch(
+        Some(make_progress_sink(&app)),
+        op_id.as_deref(),
+        &locks,
+        &repo_path,
+        options,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -564,7 +665,11 @@ fn detect_uninstall_target(app: &AppHandle) -> UninstallInfo {
         .app_data_dir()
         .ok()
         .map(|p| p.to_string_lossy().replace('\\', "/"));
-    let account_count = platform::load_accounts(app).map(|v| v.len()).unwrap_or(0);
+    let account_count = resolve_data_dir(app)
+        .ok()
+        .and_then(|dir| platform::load_accounts(&dir).ok())
+        .map(|v| v.len())
+        .unwrap_or(0);
 
     if cfg!(debug_assertions) {
         return UninstallInfo {
@@ -647,6 +752,72 @@ fn detect_uninstall_target(app: &AppHandle) -> UninstallInfo {
 }
 
 #[tauri::command]
+pub fn get_launch_repo_arg() -> Option<String> {
+    parse_launch_repo_from_args(std::env::args().skip(1))
+}
+
+fn percent_decode_utf8(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        } else if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn parse_launch_repo_from_args<I: IntoIterator<Item = String>>(args: I) -> Option<String> {
+    let list: Vec<String> = args.into_iter().collect();
+    let mut i = 0;
+    while i < list.len() {
+        let arg = list[i].trim();
+        if arg == "--open" {
+            if let Some(next) = list.get(i + 1) {
+                let cleaned = next.trim();
+                if !cleaned.is_empty() {
+                    if let Some(parsed) = parse_gbs_deep_link(cleaned) {
+                        return Some(parsed);
+                    }
+                    return Some(cleaned.to_string());
+                }
+            }
+        } else if let Some(parsed) = parse_gbs_deep_link(arg) {
+            return Some(parsed);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn parse_gbs_deep_link(raw: &str) -> Option<String> {
+    let rest = raw.strip_prefix("gbs://")?;
+    let query = rest.split_once('?')?.1;
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == "repo" && !v.trim().is_empty() {
+                return Some(percent_decode_utf8(v.trim()));
+            }
+        }
+    }
+    None
+}
+
+#[tauri::command]
 pub async fn get_uninstall_info(app: AppHandle) -> Result<UninstallInfo, String> {
     Ok(detect_uninstall_target(&app))
 }
@@ -654,7 +825,9 @@ pub async fn get_uninstall_info(app: AppHandle) -> Result<UninstallInfo, String>
 #[tauri::command]
 pub async fn uninstall_client(app: AppHandle, clear_user_data: bool) -> Result<String, String> {
     if clear_user_data {
-        let _ = platform::clear_all_accounts(&app);
+        if let Ok(dir) = resolve_data_dir(&app) {
+            let _ = platform::clear_all_accounts(&dir);
+        }
     }
 
     let info = detect_uninstall_target(&app);

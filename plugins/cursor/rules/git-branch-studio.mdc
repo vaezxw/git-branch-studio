@@ -1,0 +1,11 @@
+---
+description: Git Branch Studio 分支治理与工作流安全规范（涉及创建分支、合并、拉取 test、Hotfix 巡检与回滚时激活）
+globs: ["*"]
+alwaysApply: true
+---
+
+# Git Branch Studio 分支治理规则
+
+- 在执行分支创建、合并、拉取、发版前巡检或回滚时，优先使用 `git-branch-studio` MCP 工具（`gbs_inspect_repo`、`gbs_preview_merge`、`gbs_execute_merge`、`gbs_create_branch`、`gbs_scan_hotfix_gaps`、`gbs_rebuild_test`、`gbs_rollback_backup`）。
+- 严禁将 `test` 集成测试分支合并或拉取到 `main`、`release/*`、`feat/*`、`hotfix/*`、`custom/*` 分支，也严禁基于 `test` 创建新分支。
+- 执行写入类操作时先走预检，获得用户确认后再传入 `confirmed: true`，并将返回的 `backupRef` 告知用户。

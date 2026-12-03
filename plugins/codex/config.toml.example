@@ -1,0 +1,6 @@
+# 将以下配置追加到 ~/.codex/config.toml（或仓库级 .codex/config.toml）
+[mcp_servers.git-branch-studio]
+command = "gbs"
+args = ["mcp"]
+# 若未将 gbs 加入系统 PATH，请改为绝对路径，例如（Windows）：
+# command = "C:\\Tools\\gbs\\gbs.exe"

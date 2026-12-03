@@ -1,9 +1,16 @@
 use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+
+#[derive(Debug, Clone)]
+pub enum RepoWatchEvent {
+    RefsChanged(String),
+    IndexChanged(String),
+}
+
+pub type WatchEventSink = Arc<dyn Fn(RepoWatchEvent) + Send + Sync>;
 
 /// 管理多个同时打开仓库的文件系统监听器
 #[derive(Default)]
@@ -48,7 +55,7 @@ fn classify_git_change(paths: &[PathBuf]) -> ChangeKind {
 }
 
 impl RepoWatcherState {
-    pub fn watch_repo(&self, app: &AppHandle, repo_path: &str) {
+    pub fn watch_repo(&self, sink: WatchEventSink, repo_path: &str) {
         let key = normalize_watch_key(repo_path);
         let mut guard = match self.watchers.lock() {
             Ok(g) => g,
@@ -65,7 +72,6 @@ impl RepoWatcherState {
             return;
         }
 
-        let app_clone = app.clone();
         let repo_str = repo_path.to_string();
         let last_refs_emit = Mutex::new(Instant::now() - Duration::from_secs(5));
         let last_index_emit = Mutex::new(Instant::now() - Duration::from_secs(5));
@@ -81,7 +87,7 @@ impl RepoWatcherState {
                                 }
                                 *last = Instant::now();
                             }
-                            let _ = app_clone.emit("repo-fs-changed", &repo_str);
+                            sink(RepoWatchEvent::RefsChanged(repo_str.clone()));
                         }
                         ChangeKind::IndexOnly => {
                             if let Ok(mut last) = last_index_emit.lock() {
@@ -90,7 +96,7 @@ impl RepoWatcherState {
                                 }
                                 *last = Instant::now();
                             }
-                            let _ = app_clone.emit("repo-index-changed", &repo_str);
+                            sink(RepoWatchEvent::IndexChanged(repo_str.clone()));
                         }
                         ChangeKind::None => {}
                     }

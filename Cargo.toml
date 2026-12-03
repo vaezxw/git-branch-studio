@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/gbs-core", "crates/gbs-cli", "src-tauri"]
+resolver = "2"

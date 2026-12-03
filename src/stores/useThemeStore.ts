@@ -143,9 +143,12 @@ export function applyThemeToDocument(mode: ThemeMode, rawAccent: string): Resolv
     root.style.setProperty("--color-cyan-950", mixRgb(rgb, ink, 0.86));
     root.style.setProperty("--bg-canvas", "#0B0E14");
   } else {
-    // 浅色与液态玻璃底下：将文本常用色阶 200/300/400 自动调深，避免高亮度颜色发虚看不清
+    // 浅色与液态玻璃底下：将文本常用色阶 100/200/300/400 自动调深，避免高亮度颜色在亮底发虚看不清
     root.style.setProperty("--color-cyan-50", mixRgb(rgb, white, 0.94));
-    root.style.setProperty("--color-cyan-100", mixRgb(rgb, white, 0.86));
+    root.style.setProperty(
+      "--color-cyan-100",
+      lum > 0.35 ? mixRgb(rgb, ink, 0.42) : mixRgb(rgb, ink, 0.24)
+    );
     root.style.setProperty(
       "--color-cyan-200",
       lum > 0.35 ? mixRgb(rgb, ink, 0.38) : mixRgb(rgb, ink, 0.18)

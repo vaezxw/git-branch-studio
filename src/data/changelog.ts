@@ -19,6 +19,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: "0.3.4",
+    date: "2026-12-03",
+    title: "多 AI 平台插件化接入、实时 Git 进度弹窗与 Pull 下拉面板修复",
+    notes: `### 本版重点升级
+- **多 AI 平台插件化体系（MCP + Skills + IDE 扩展）**：
+  - 剥离纯 Rust 内核 \`gbs-core\` 并新增单文件原生引擎 \`gbs\`，支持 **Cursor、OpenAI Codex、Antigravity（反重力）、WorkBuddy**，提供 15 个分支治理工具、\`gbs check-cmd\` 高危命令守卫与 \`gbs setup\` 一键接入；
+  - 新增 **Cursor / VS Code 嵌入式扩展（\`.vsix\`）**，在 IDE 侧边栏与编辑区直接呈现完整 DAG 图谱、泳道画布与 Diff 查看器；
+  - 新增 **Antigravity 原生 MCP Apps（SEP-1865）** 交互面板，支持冲突预检后一键交由 AI 分析解法。
+- **Pull 下拉分支列表显隐与重影修复**：远端分支搜索面板通过 \`Portal\` 脱离外层模糊合成层，消除浅色/液态玻璃主题下文字穿透重影，并修正当前选中分支字体对比度，确保选中项清晰高亮。
+- **统一 Git 操作进度条与结果提示弹窗**：拉取（Pull）、推送（Push）、同步（Fetch）、提交（Commit）与切换分支（Checkout）全链路接入流式 \`--progress\` 进度条、耗时统计及成功/冲突/失败结果提示卡片。
+- **可折叠详尽操作日志**：结果弹窗内置 **「展示日志 / 收起操作日志」** 折叠面板，实时记录完整 Git 执行命令、关键阶段输出与报错详情，并支持一键复制日志排查问题。`,
+  },
+  {
     version: "0.3.3",
     date: "2026-12-02",
     title: "液态玻璃全面兼容、卸载对比度提升与动态 Logo",

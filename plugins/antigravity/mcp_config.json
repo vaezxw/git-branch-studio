@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "git-branch-studio": {
+      "command": "${PLUGIN_ROOT}/bin/gbs.exe",
+      "args": ["mcp"]
+    }
+  }
+}

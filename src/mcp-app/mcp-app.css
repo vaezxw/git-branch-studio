@@ -1,0 +1,32 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+}
+
+body {
+  margin: 0;
+  background: var(--color-background-primary, #0b0e14);
+  color: var(--color-text-primary, #e2e8f0);
+  font-family: var(--font-sans, "Inter", "Segoe UI", system-ui, -apple-system, sans-serif);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.gbs-surface {
+  background: var(--color-background-secondary, #121722);
+  border-color: var(--color-border-primary, #232c3d);
+}
+
+.gbs-inset {
+  background: var(--color-background-tertiary, #0d121b);
+  border-color: var(--color-border-secondary, #1c2434);
+}
+
+.gbs-muted {
+  color: var(--color-text-secondary, #94a3b8);
+}
+
+.gbs-subtle {
+  color: var(--color-text-tertiary, #64748b);
+}

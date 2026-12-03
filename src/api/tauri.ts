@@ -1,6 +1,14 @@
-import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { open } from "@tauri-apps/plugin-dialog";
+import type { UnlistenFn } from "@tauri-apps/api/event";
+import {
+  isNativeBackendAvailable,
+  isTauriRuntime,
+  isVscodeWebviewRuntime,
+  notifyWebviewReady,
+  transportInvoke,
+  transportListen,
+  transportOpenExternalUrl,
+  transportPickFolder,
+} from "./transport";
 import type {
   BackupSnapshot,
   BatchHotfixSyncResult,
@@ -10,6 +18,8 @@ import type {
   CommitItem,
   CreateMrRequest,
   FileDiffView,
+  GitOpResult,
+  GitProgressEvent,
   HotfixSyncReport,
   MergeExecuteResult,
   MergePreviewResult,
@@ -27,26 +37,17 @@ import type {
   WorkingTreeStatus,
 } from "../types/git";
 
-export function isTauriRuntime(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    "__TAURI_INTERNALS__" in (window as unknown as Record<string, unknown>)
-  );
-}
+export {
+  isNativeBackendAvailable,
+  isTauriRuntime,
+  isVscodeWebviewRuntime,
+  notifyWebviewReady,
+};
+
+const invoke = transportInvoke;
 
 export async function pickGitRepositoryFolder(): Promise<string | null> {
-  if (!isTauriRuntime()) {
-    throw new Error("当前在纯浏览器预览环境，无法调用本地目录选择器，请使用桌面窗口或下方演示模式。");
-  }
-  const selected = await open({
-    directory: true,
-    multiple: false,
-    title: "选择本地 Git 仓库根目录",
-  });
-  if (typeof selected === "string" && selected.trim()) {
-    return selected;
-  }
-  return null;
+  return transportPickFolder("选择本地 Git 仓库根目录");
 }
 
 export async function openRepository(repoPath: string): Promise<RepoSnapshot> {
@@ -107,21 +108,25 @@ export async function createWorkflowBranch(
 
 export async function pushBranchToRemote(
   repoPath: string,
-  branchName: string
-): Promise<void> {
-  return invoke<void>("push_branch_to_remote", {
+  branchName: string,
+  opId?: string
+): Promise<GitOpResult> {
+  return invoke<GitOpResult>("push_branch_to_remote", {
     repoPath,
     branchName,
+    opId: opId ?? null,
   });
 }
 
 export async function fetchRemote(
   repoPath: string,
-  remoteName?: string | null
-): Promise<string> {
-  return invoke<string>("fetch_remote", {
+  remoteName?: string | null,
+  opId?: string
+): Promise<GitOpResult> {
+  return invoke<GitOpResult>("fetch_remote", {
     repoPath,
     remoteName: remoteName ?? null,
+    opId: opId ?? null,
   });
 }
 
@@ -219,29 +224,28 @@ export async function createRemoteMr(
 }
 
 export async function openExternalUrl(url: string): Promise<void> {
-  if (!isTauriRuntime()) {
-    window.open(url, "_blank", "noopener,noreferrer");
-    return;
-  }
-  return invoke<void>("open_external_url", { url });
+  return transportOpenExternalUrl(url);
 }
 
 export async function subscribeRepoFsChange(
   handler: (repoPath: string) => void
 ): Promise<UnlistenFn | null> {
-  if (!isTauriRuntime()) return null;
-  return listen<string>("repo-fs-changed", (event) => {
-    handler(event.payload);
-  });
+  if (!isNativeBackendAvailable()) return null;
+  return transportListen<string>("repo-fs-changed", handler);
 }
 
 export async function subscribeRepoIndexChange(
   handler: (repoPath: string) => void
 ): Promise<UnlistenFn | null> {
-  if (!isTauriRuntime()) return null;
-  return listen<string>("repo-index-changed", (event) => {
-    handler(event.payload);
-  });
+  if (!isNativeBackendAvailable()) return null;
+  return transportListen<string>("repo-index-changed", handler);
+}
+
+export async function subscribeWorkspaceRepos(
+  handler: (repoPaths: string[]) => void
+): Promise<UnlistenFn | null> {
+  if (!isVscodeWebviewRuntime()) return null;
+  return transportListen<string[]>("gbs:workspace-repos", handler);
 }
 
 /* ================= SourceTree 工作台高频 IPC ================= */
@@ -315,28 +319,47 @@ export async function commitChanges(
   repoPath: string,
   message: string,
   amend: boolean,
-  pushAfter: boolean
-): Promise<string> {
-  return invoke<string>("commit_changes", {
+  pushAfter: boolean,
+  opId?: string
+): Promise<GitOpResult> {
+  return invoke<GitOpResult>("commit_changes", {
     repoPath,
     message,
     amend,
     pushAfter,
+    opId: opId ?? null,
   });
 }
 
 export async function checkoutBranch(
   repoPath: string,
-  branchName: string
-): Promise<string> {
-  return invoke<string>("checkout_branch", { repoPath, branchName });
+  branchName: string,
+  opId?: string
+): Promise<GitOpResult> {
+  return invoke<GitOpResult>("checkout_branch", {
+    repoPath,
+    branchName,
+    opId: opId ?? null,
+  });
 }
 
 export async function pullBranch(
   repoPath: string,
-  options: PullBranchOptions
+  options: PullBranchOptions,
+  opId?: string
 ): Promise<PullBranchResult> {
-  return invoke<PullBranchResult>("pull_branch", { repoPath, options });
+  return invoke<PullBranchResult>("pull_branch", {
+    repoPath,
+    options,
+    opId: opId ?? null,
+  });
+}
+
+export async function subscribeGitOpProgress(
+  handler: (event: GitProgressEvent) => void
+): Promise<UnlistenFn> {
+  if (!isNativeBackendAvailable()) return () => {};
+  return transportListen<GitProgressEvent>("git://op-progress", handler);
 }
 
 export async function revertCommit(
@@ -377,18 +400,7 @@ export async function deleteBranch(
 export async function pickDirectoryFolder(
   title = "选择目录"
 ): Promise<string | null> {
-  if (!isTauriRuntime()) {
-    throw new Error("当前在纯浏览器预览环境，无法调用本地目录选择器。");
-  }
-  const selected = await open({
-    directory: true,
-    multiple: false,
-    title,
-  });
-  if (typeof selected === "string" && selected.trim()) {
-    return selected;
-  }
-  return null;
+  return transportPickFolder(title);
 }
 
 export async function unwatchRepository(repoPath: string): Promise<void> {
@@ -447,6 +459,11 @@ export async function getRepoSummaries(
   repoPaths: string[]
 ): Promise<RepoSummaryItem[]> {
   return invoke<RepoSummaryItem[]>("get_repo_summaries", { repoPaths });
+}
+
+export async function getLaunchRepoArg(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string | null>("get_launch_repo_arg");
 }
 
 export async function getUninstallInfo(): Promise<UninstallInfo> {

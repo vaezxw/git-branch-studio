@@ -1,0 +1,60 @@
+{
+  "name": "git-branch-studio",
+  "displayName": "Git Branch Studio",
+  "description": "面向研发流程的多仓库 Git 分支治理工作台 & AI MCP 插件（支持 Cursor / VS Code / Windsurf / Trae）",
+  "version": "0.3.4",
+  "publisher": "git-branch-studio",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "SCM Providers",
+    "Other"
+  ],
+  "activationEvents": [
+    "onView:gitBranchStudio.launcherView",
+    "onCommand:gitBranchStudio.openWorkbench",
+    "onCommand:gitBranchStudio.setupMcp"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "git-branch-studio",
+          "title": "Git Branch Studio",
+          "icon": "media/activity-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "git-branch-studio": [
+        {
+          "type": "webview",
+          "id": "gitBranchStudio.launcherView",
+          "name": "分支治理工作台"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "gitBranchStudio.openWorkbench",
+        "title": "Git Branch Studio: 打开分支治理工作台"
+      },
+      {
+        "command": "gitBranchStudio.setupMcp",
+        "title": "Git Branch Studio: 为当前工作区接入 MCP 服务"
+      }
+    ]
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "package": "vsce package --no-dependencies --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.8.0"
+  }
+}

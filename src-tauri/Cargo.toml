@@ -1,6 +1,6 @@
 [package]
 name = "git-branch-studio"
-version = "0.3.3"
+version = "0.3.4"
 description = "面向研发流程的 Git 分支治理工作台"
 authors = ["Git Branch Studio"]
 edition = "2021"
@@ -13,6 +13,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+gbs-core = { path = "../crates/gbs-core" }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-updater = "2"
@@ -20,9 +21,4 @@ tauri-plugin-process = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 regex = "1"
-tokio = { version = "1", features = ["process", "sync", "rt-multi-thread", "time", "macros"] }
-thiserror = "2"
-reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
-keyring = "3"
-notify = "8"
-url = "2"
+tokio = { version = "1", features = ["process", "sync", "rt-multi-thread", "time", "macros", "io-util"] }

@@ -1,6 +1,6 @@
 use crate::git::analyzer::list_remote_names;
-use crate::git::executor::GitExecutor;
-use crate::git::operations::{collect_unmerged_files, push_branch};
+use crate::git::executor::{GitExecutor, GitOpResult, SharedProgressSink};
+use crate::git::operations::collect_unmerged_files;
 use crate::git::worktree::{create_backup_ref, RepoLockRegistry};
 use crate::workflow::config::load_workflow_config;
 use crate::workflow::rules::{check_flow_rule, classify_branch, strip_known_remote_prefix};
@@ -399,8 +399,7 @@ pub async fn stage_files(
     paths: &[String],
     stage_all: bool,
 ) -> Result<(), String> {
-    let mutex = locks.lock_for(raw_path).await;
-    let _guard = mutex.lock().await;
+    let _guard = locks.acquire_write_lock(raw_path).await?;
     let repo_path = Path::new(raw_path);
 
     if stage_all {
@@ -428,8 +427,7 @@ pub async fn unstage_files(
     paths: &[String],
     unstage_all: bool,
 ) -> Result<(), String> {
-    let mutex = locks.lock_for(raw_path).await;
-    let _guard = mutex.lock().await;
+    let _guard = locks.acquire_write_lock(raw_path).await?;
     let repo_path = Path::new(raw_path);
 
     let has_head = GitExecutor::run_raw(repo_path, &["rev-parse", "--verify", "HEAD"])
@@ -478,8 +476,7 @@ pub async fn discard_files(
     tracked_paths: &[String],
     untracked_paths: &[String],
 ) -> Result<(), String> {
-    let mutex = locks.lock_for(raw_path).await;
-    let _guard = mutex.lock().await;
+    let _guard = locks.acquire_write_lock(raw_path).await?;
     let repo_path = Path::new(raw_path);
 
     if !tracked_paths.is_empty() {
@@ -509,19 +506,20 @@ pub async fn discard_files(
 }
 
 pub async fn commit_changes(
+    progress: Option<SharedProgressSink>,
+    op_id: Option<&str>,
     locks: &RepoLockRegistry,
     raw_path: &str,
     message: &str,
     amend: bool,
     push_after: bool,
-) -> Result<String, String> {
+) -> Result<GitOpResult, String> {
     let trimmed = message.trim();
     if trimmed.is_empty() {
         return Err("提交说明（Commit Message）不能为空".to_string());
     }
 
-    let mutex = locks.lock_for(raw_path).await;
-    let _guard = mutex.lock().await;
+    let _guard = locks.acquire_write_lock(raw_path).await?;
     let repo_path = Path::new(raw_path);
 
     let mut args = vec!["commit"];
@@ -531,9 +529,23 @@ pub async fn commit_changes(
     args.push("-m");
     args.push(trimmed);
 
-    GitExecutor::run(repo_path, &args)
-        .await
-        .map_err(|e| format!("提交失败: {}", e))?;
+    let (commit_out, mut logs) =
+        GitExecutor::run_streaming_raw(progress.clone(), op_id, repo_path, &args)
+            .await
+            .map_err(|e| format!("提交失败: {}", e))?;
+
+    if commit_out.exit_code != 0 {
+        let detail = if !commit_out.stderr.trim().is_empty() {
+            commit_out.stderr.trim().to_string()
+        } else {
+            commit_out.stdout.trim().to_string()
+        };
+        return Ok(GitOpResult {
+            ok: false,
+            message: format!("提交失败: {}", detail),
+            logs,
+        });
+    }
 
     let current = GitExecutor::run(repo_path, &["rev-parse", "--abbrev-ref", "HEAD"])
         .await
@@ -541,11 +553,44 @@ pub async fn commit_changes(
         .unwrap_or_default();
 
     if push_after && !current.is_empty() && current != "HEAD" {
-        push_branch(repo_path, &current, false).await?;
-        return Ok(format!("已提交改动并推送至 origin/{}", current));
+        let (push_out, push_logs) = GitExecutor::run_streaming_raw(
+            progress,
+            op_id,
+            repo_path,
+            &["push", "--progress", "origin", &current],
+        )
+        .await
+        .map_err(|e| format!("提交已保存，但启动推送失败: {}", e))?;
+        logs.extend(push_logs);
+
+        if push_out.exit_code != 0 {
+            let err_text = if !push_out.stderr.trim().is_empty() {
+                push_out.stderr.trim().to_string()
+            } else {
+                push_out.stdout.trim().to_string()
+            };
+            return Ok(GitOpResult {
+                ok: false,
+                message: format!(
+                    "已在 `{}` 分支保存提交，但推送到 origin/{} 失败: {}",
+                    current, current, err_text
+                ),
+                logs,
+            });
+        }
+
+        return Ok(GitOpResult {
+            ok: true,
+            message: format!("已提交改动并推送至 origin/{}", current),
+            logs,
+        });
     }
 
-    Ok(format!("已在 `{}` 分支完成提交", current))
+    Ok(GitOpResult {
+        ok: true,
+        message: format!("已在 `{}` 分支完成提交", current),
+        logs,
+    })
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -566,36 +611,64 @@ pub struct PullBranchOptions {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullBranchResult {
+    pub ok: bool,
     pub message: String,
     pub has_conflicts: bool,
     pub conflict_files: Vec<String>,
+    #[serde(default)]
+    pub logs: Vec<String>,
 }
 
 pub async fn checkout_branch(
+    progress: Option<SharedProgressSink>,
+    op_id: Option<&str>,
     locks: &RepoLockRegistry,
     raw_path: &str,
     branch_name: &str,
-) -> Result<String, String> {
-    let mutex = locks.lock_for(raw_path).await;
-    let _guard = mutex.lock().await;
+) -> Result<GitOpResult, String> {
+    let _guard = locks.acquire_write_lock(raw_path).await?;
     let repo_path = Path::new(raw_path);
     let known_remotes = list_remote_names(repo_path).await;
     let local_name = strip_known_remote_prefix(branch_name, &known_remotes);
 
-    if local_name != branch_name {
-        GitExecutor::run(repo_path, &["checkout", "-b", local_name, "--track", branch_name])
-            .await
-            .map_err(|e| format!("检出远端分支 {} 失败: {}", branch_name, e))?;
-        return Ok(format!("已检出并跟踪远端分支 {}", local_name));
+    let args: Vec<&str> = if local_name != branch_name {
+        vec!["checkout", "-b", local_name, "--track", branch_name]
+    } else {
+        vec!["checkout", branch_name]
+    };
+
+    let (out, logs) = GitExecutor::run_streaming_raw(progress, op_id, repo_path, &args)
+        .await
+        .map_err(|e| format!("切换分支失败: {}", e))?;
+
+    if out.exit_code != 0 {
+        let detail = if !out.stderr.trim().is_empty() {
+            out.stderr.trim().to_string()
+        } else {
+            out.stdout.trim().to_string()
+        };
+        return Ok(GitOpResult {
+            ok: false,
+            message: format!("切换到分支 {} 失败: {}", branch_name, detail),
+            logs,
+        });
     }
 
-    GitExecutor::run(repo_path, &["checkout", branch_name])
-        .await
-        .map_err(|e| format!("切换到分支 {} 失败: {}", branch_name, e))?;
-    Ok(format!("已切换到分支 {}", branch_name))
+    let success_msg = if local_name != branch_name {
+        format!("已检出并跟踪远端分支 {}", local_name)
+    } else {
+        format!("已切换到分支 {}", branch_name)
+    };
+    Ok(GitOpResult {
+        ok: true,
+        message: success_msg,
+        logs,
+    })
 }
 
 pub async fn pull_branch(
+    progress: Option<SharedProgressSink>,
+    op_id: Option<&str>,
     locks: &RepoLockRegistry,
     raw_path: &str,
     options: PullBranchOptions,
@@ -605,8 +678,7 @@ pub async fn pull_branch(
         return Err("请选择要拉取的远程仓库".to_string());
     }
 
-    let mutex = locks.lock_for(raw_path).await;
-    let _guard = mutex.lock().await;
+    let _guard = locks.acquire_write_lock(raw_path).await?;
     let repo_path = Path::new(raw_path);
 
     let head_out = GitExecutor::run_raw(repo_path, &["symbolic-ref", "--short", "HEAD"])
@@ -650,7 +722,7 @@ pub async fn pull_branch(
         ));
     }
 
-    let mut args = vec!["pull"];
+    let mut args = vec!["pull", "--progress"];
     if options.rebase {
         args.push("--rebase");
     } else {
@@ -667,7 +739,7 @@ pub async fn pull_branch(
     args.push(remote);
     args.push(remote_branch_short);
 
-    let out = GitExecutor::run_raw(repo_path, &args)
+    let (out, logs) = GitExecutor::run_streaming_raw(progress, op_id, repo_path, &args)
         .await
         .map_err(|e| format!("拉取远端更新失败: {}", e))?;
 
@@ -678,6 +750,11 @@ pub async fn pull_branch(
                 "已从 {}/{} 拉取同步到本地 {}",
                 remote, remote_branch_short, current_branch
             )
+        } else if trimmed == "Already up to date." {
+            format!(
+                "本地分支 {} 已与 {}/{} 保持最新一致",
+                current_branch, remote, remote_branch_short
+            )
         } else {
             trimmed
                 .lines()
@@ -686,9 +763,11 @@ pub async fn pull_branch(
                 .to_string()
         };
         return Ok(PullBranchResult {
+            ok: true,
             message: summary,
             has_conflicts: false,
             conflict_files: Vec::new(),
+            logs,
         });
     }
 
@@ -704,23 +783,30 @@ pub async fn pull_branch(
             format!("{} 个文件", conflict_files.len())
         };
         return Ok(PullBranchResult {
+            ok: false,
             message: format!(
                 "从 {}/{} 拉取时有 {} 发生冲突，已保留冲突现场在工作区，请解决冲突后暂存提交",
                 remote, remote_branch_short, count_desc
             ),
             has_conflicts: true,
             conflict_files,
+            logs,
         });
     }
 
     let err_msg = out.stderr.trim();
     let fallback = out.stdout.trim();
-    Err(format!(
-        "拉取远端 {}/{} 失败: {}",
-        remote,
-        remote_branch_short,
-        if !err_msg.is_empty() { err_msg } else { fallback }
-    ))
+    let detail = if !err_msg.is_empty() { err_msg } else { fallback };
+    Ok(PullBranchResult {
+        ok: false,
+        message: format!(
+            "拉取远端 {}/{} 失败: {}",
+            remote, remote_branch_short, detail
+        ),
+        has_conflicts: false,
+        conflict_files: Vec::new(),
+        logs,
+    })
 }
 
 pub async fn revert_commit(
@@ -728,8 +814,7 @@ pub async fn revert_commit(
     raw_path: &str,
     commit_hash: &str,
 ) -> Result<String, String> {
-    let mutex = locks.lock_for(raw_path).await;
-    let _guard = mutex.lock().await;
+    let _guard = locks.acquire_write_lock(raw_path).await?;
     let repo_path = Path::new(raw_path);
 
     let out = GitExecutor::run_raw(repo_path, &["revert", "--no-edit", commit_hash])
@@ -764,8 +849,7 @@ pub async fn reset_branch_to_commit(
         _ => return Err("不支持的 Reset 模式，仅允许 soft / mixed / hard".to_string()),
     };
 
-    let mutex = locks.lock_for(raw_path).await;
-    let _guard = mutex.lock().await;
+    let _guard = locks.acquire_write_lock(raw_path).await?;
     let repo_path = Path::new(raw_path);
 
     let current = GitExecutor::run_raw(repo_path, &["rev-parse", "--abbrev-ref", "HEAD"])
@@ -801,8 +885,7 @@ pub async fn delete_branch(
     force: bool,
     delete_remote: bool,
 ) -> Result<String, String> {
-    let mutex = locks.lock_for(raw_path).await;
-    let _guard = mutex.lock().await;
+    let _guard = locks.acquire_write_lock(raw_path).await?;
     let repo_path = Path::new(raw_path);
 
     let current = GitExecutor::run_raw(repo_path, &["rev-parse", "--abbrev-ref", "HEAD"])

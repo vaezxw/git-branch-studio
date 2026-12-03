@@ -1,4 +1,4 @@
-use crate::git::executor::{GitError, GitExecutor};
+use crate::git::executor::{GitError, GitExecutor, GitOpResult, SharedProgressSink};
 use crate::workflow::config::{load_workflow_config, WorkflowConfig};
 use crate::workflow::rules::{
     check_flow_rule, classify_branch, classify_branch_with_remotes, strip_known_remote_prefix,
@@ -983,15 +983,54 @@ pub async fn create_workflow_branch(
     Ok(())
 }
 
-pub async fn fetch_remote(raw_path: &str, remote_name: Option<&str>) -> Result<String, String> {
+pub async fn fetch_remote_streaming(
+    progress: Option<SharedProgressSink>,
+    op_id: Option<&str>,
+    raw_path: &str,
+    remote_name: Option<&str>,
+) -> Result<GitOpResult, String> {
     let repo_path = Path::new(raw_path);
     let target_remote = remote_name.map(str::trim).filter(|s| !s.is_empty());
-    let out = match target_remote {
-        Some(remote) => GitExecutor::run(repo_path, &["fetch", remote, "--prune"]).await,
-        None => GitExecutor::run(repo_path, &["fetch", "--all", "--prune"]).await,
+    let args: Vec<&str> = match target_remote {
+        Some(remote) => vec!["fetch", remote, "--prune", "--progress"],
+        None => vec!["fetch", "--all", "--prune", "--progress"],
+    };
+
+    let (out, logs) = GitExecutor::run_streaming_raw(progress, op_id, repo_path, &args)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if out.exit_code == 0 {
+        let msg = match target_remote {
+            Some(remote) => format!("已完成远端 `{}` 的 Fetch 同步", remote),
+            None => "已完成全部远程仓库的 Fetch 同步".to_string(),
+        };
+        Ok(GitOpResult {
+            ok: true,
+            message: msg,
+            logs,
+        })
+    } else {
+        let detail = if !out.stderr.trim().is_empty() {
+            out.stderr.trim().to_string()
+        } else {
+            out.stdout.trim().to_string()
+        };
+        Ok(GitOpResult {
+            ok: false,
+            message: format!("Fetch 同步失败: {}", detail),
+            logs,
+        })
     }
-    .map_err(|e| e.to_string())?;
-    Ok(out)
+}
+
+pub async fn fetch_remote(raw_path: &str, remote_name: Option<&str>) -> Result<String, String> {
+    let res = fetch_remote_streaming(None, None, raw_path, remote_name).await?;
+    if res.ok {
+        Ok(res.message)
+    } else {
+        Err(res.message)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -5,11 +5,46 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tauri::{AppHandle, Manager};
 use url::Url;
 
+const APP_IDENTIFIER: &str = "com.gitbranchstudio.app";
 const KEYRING_SERVICE: &str = "git-branch-studio";
 const ACCOUNTS_FILENAME: &str = "platform_accounts.json";
+
+/// 解析与 Tauri 桌面端一致的跨平台数据目录，实现桌面端与 CLI/MCP 插件共享账号配置
+pub fn default_data_dir() -> Result<PathBuf, String> {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            let p = PathBuf::from(appdata).join(APP_IDENTIFIER);
+            return Ok(p);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(home) = std::env::var("HOME") {
+            return Ok(PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join(APP_IDENTIFIER));
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+            if !xdg.trim().is_empty() {
+                return Ok(PathBuf::from(xdg).join(APP_IDENTIFIER));
+            }
+        }
+        if let Ok(home) = std::env::var("HOME") {
+            return Ok(PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join(APP_IDENTIFIER));
+        }
+    }
+    Err("无法解析系统应用数据目录，请通过 --data-dir 参数显式指定".to_string())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -180,17 +215,13 @@ pub fn build_http_client(insecure_tls: bool) -> Result<Client, String> {
         .map_err(|e| format!("初始化 HTTP 客户端失败: {}", e))
 }
 
-fn accounts_file_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("获取应用数据目录失败: {}", e))?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("创建应用数据目录失败: {}", e))?;
-    Ok(dir.join(ACCOUNTS_FILENAME))
+fn accounts_file_path(data_dir: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(data_dir).map_err(|e| format!("创建应用数据目录失败: {}", e))?;
+    Ok(data_dir.join(ACCOUNTS_FILENAME))
 }
 
-pub fn load_accounts(app: &AppHandle) -> Result<Vec<PlatformAccount>, String> {
-    let path = accounts_file_path(app)?;
+pub fn load_accounts(data_dir: &Path) -> Result<Vec<PlatformAccount>, String> {
+    let path = accounts_file_path(data_dir)?;
     if !path.exists() {
         return Ok(Vec::new());
     }
@@ -199,8 +230,8 @@ pub fn load_accounts(app: &AppHandle) -> Result<Vec<PlatformAccount>, String> {
     serde_json::from_str(&content).map_err(|e| format!("解析平台账号配置失败: {}", e))
 }
 
-fn save_accounts_list(app: &AppHandle, list: &[PlatformAccount]) -> Result<(), String> {
-    let path = accounts_file_path(app)?;
+fn save_accounts_list(data_dir: &Path, list: &[PlatformAccount]) -> Result<(), String> {
+    let path = accounts_file_path(data_dir)?;
     let json = serde_json::to_string_pretty(list)
         .map_err(|e| format!("序列化平台账号配置失败: {}", e))?;
     std::fs::write(&path, format!("{}\n", json))
@@ -241,7 +272,7 @@ pub async fn verify_account_credentials(
 }
 
 pub async fn save_account(
-    app: &AppHandle,
+    data_dir: &Path,
     payload: SaveAccountPayload,
 ) -> Result<PlatformAccount, String> {
     let platform_type = payload.platform_type.trim().to_lowercase();
@@ -250,7 +281,7 @@ pub async fn save_account(
     }
 
     let normalized_host = normalize_host_url(&payload.host, &platform_type)?;
-    let mut accounts = load_accounts(app)?;
+    let mut accounts = load_accounts(data_dir)?;
 
     let account_id = payload.id.unwrap_or_else(|| {
         let ts = std::time::SystemTime::now()
@@ -291,26 +322,26 @@ pub async fn save_account(
         accounts.push(account.clone());
     }
 
-    save_accounts_list(app, &accounts)?;
+    save_accounts_list(data_dir, &accounts)?;
     Ok(account)
 }
 
-pub fn remove_account(app: &AppHandle, account_id: &str) -> Result<(), String> {
-    let mut accounts = load_accounts(app)?;
+pub fn remove_account(data_dir: &Path, account_id: &str) -> Result<(), String> {
+    let mut accounts = load_accounts(data_dir)?;
     accounts.retain(|a| a.id != account_id);
-    save_accounts_list(app, &accounts)?;
+    save_accounts_list(data_dir, &accounts)?;
     delete_token(account_id);
     Ok(())
 }
 
 /// 卸载或重置客户端时清除全部平台账号与系统凭据管理器 Token
-pub fn clear_all_accounts(app: &AppHandle) -> Result<usize, String> {
-    let accounts = load_accounts(app).unwrap_or_default();
+pub fn clear_all_accounts(data_dir: &Path) -> Result<usize, String> {
+    let accounts = load_accounts(data_dir).unwrap_or_default();
     let count = accounts.len();
     for acc in &accounts {
         delete_token(&acc.id);
     }
-    if let Ok(path) = accounts_file_path(app) {
+    if let Ok(path) = accounts_file_path(data_dir) {
         if path.exists() {
             let _ = std::fs::remove_file(path);
         }
@@ -330,7 +361,7 @@ pub fn match_account_for_remote<'a>(
 }
 
 pub async fn fetch_repo_merge_requests(
-    app: &AppHandle,
+    data_dir: &Path,
     remote_url: Option<&str>,
 ) -> Result<RemoteMrSyncResult, String> {
     let Some(url) = remote_url else {
@@ -351,7 +382,7 @@ pub async fn fetch_repo_merge_requests(
         });
     };
 
-    let accounts = load_accounts(app)?;
+    let accounts = load_accounts(data_dir)?;
     let Some(account) = match_account_for_remote(&accounts, &identity).cloned() else {
         return Ok(RemoteMrSyncResult {
             matched_account: None,
@@ -394,14 +425,14 @@ pub async fn fetch_repo_merge_requests(
 }
 
 pub async fn create_remote_mr(
-    app: &AppHandle,
+    data_dir: &Path,
     repo_path: &Path,
     remote_url: &str,
     req: &CreateMrRequest,
 ) -> Result<MergeRequestInfo, String> {
     let identity = parse_remote_url(remote_url)
         .ok_or_else(|| format!("无法解析 origin 远端地址: {}", remote_url))?;
-    let accounts = load_accounts(app)?;
+    let accounts = load_accounts(data_dir)?;
     let account = match_account_for_remote(&accounts, &identity)
         .cloned()
         .ok_or_else(|| {

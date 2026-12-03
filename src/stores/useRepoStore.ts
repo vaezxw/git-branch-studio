@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import * as api from "../api/tauri";
+import { useGitOpModalStore } from "../components/GitOperationModal";
 import {
   buildDemoCommitDetail,
   buildDemoCommitGraph,
@@ -460,7 +461,8 @@ interface RepoState {
   refreshRepo: (targetRepoPath?: string) => Promise<void>;
   fetchAllRemote: (
     targetRepoPath?: string,
-    remoteName?: string
+    remoteName?: string,
+    silentModal?: boolean
   ) => Promise<void>;
   generateWorkflowConfig: () => Promise<void>;
 
@@ -632,7 +634,7 @@ export const useRepoStore = create<RepoState>((set, get) => {
       if (get().restoredOnBoot) return;
       set({ restoredOnBoot: true });
 
-      if (!api.isTauriRuntime()) return;
+      if (!api.isNativeBackendAvailable()) return;
       const savedOpened = get().openedRepoPaths;
       const savedActive = get().activeRepoPath;
 
@@ -746,7 +748,7 @@ export const useRepoStore = create<RepoState>((set, get) => {
         ...projectSessionToTop(targetSession),
       });
 
-      if (api.isTauriRuntime()) {
+      if (api.isNativeBackendAvailable()) {
         for (const p of toClose) {
           if (!p.startsWith("demo://")) {
             void api.unwatchRepository(p).catch(() => {});
@@ -765,7 +767,7 @@ export const useRepoStore = create<RepoState>((set, get) => {
 
       saveJsonItem(OPENED_REPOS_KEY, nextOpened);
 
-      if (api.isTauriRuntime() && !repoPath.startsWith("demo://")) {
+      if (api.isNativeBackendAvailable() && !repoPath.startsWith("demo://")) {
         try {
           await api.unwatchRepository(repoPath);
         } catch {
@@ -875,7 +877,7 @@ export const useRepoStore = create<RepoState>((set, get) => {
     },
 
     loadRepoSummaries: async (paths, force = false) => {
-      if (!api.isTauriRuntime() || paths.length === 0) return;
+      if (!api.isNativeBackendAvailable() || paths.length === 0) return;
 
       const curState = get();
       const targetPaths = Array.from(new Set(paths)).filter((p) => {
@@ -1008,7 +1010,7 @@ export const useRepoStore = create<RepoState>((set, get) => {
           : projectSessionToTop(activeSession)),
       });
 
-      if (api.isTauriRuntime() && removedOpened.length > 0) {
+      if (api.isNativeBackendAvailable() && removedOpened.length > 0) {
         for (const p of removedOpened) {
           if (!p.startsWith("demo://")) {
             void api.unwatchRepository(p).catch(() => {});
@@ -1453,24 +1455,54 @@ export const useRepoStore = create<RepoState>((set, get) => {
       await get().openRepo(path, true, get().activeRepoPath === path);
     },
 
-    fetchAllRemote: async (targetRepoPath, remoteName) => {
+    fetchAllRemote: async (targetRepoPath, remoteName, silentModal = false) => {
       const path = targetRepoPath ?? get().activeRepoPath;
       if (!path || path === "__overview__") return;
       const session = get().sessions[path];
       if (!session || session.isDemoMode) return;
 
       patchSession(path, (s) => ({ ...s, fetchingRemote: true }));
+      const opId = silentModal
+        ? undefined
+        : useGitOpModalStore
+            .getState()
+            .startOp(
+              remoteName
+                ? `同步远端 ${remoteName} (Git Fetch)`
+                : "同步全部远端 (Git Fetch)",
+              `${session.snapshot.repoName} · 当前分支 ${session.snapshot.currentBranch}`
+            );
+
       try {
-        await api.fetchRemote(path, remoteName);
-        get().pushToast(
-          "success",
-          remoteName
-            ? `${session.snapshot.repoName} 已刷新远端 ${remoteName}`
-            : `${session.snapshot.repoName} 已完成 Fetch 同步`
-        );
-        await get().openRepo(path, true, get().activeRepoPath === path);
+        const res = await api.fetchRemote(path, remoteName, opId);
+        if (opId) {
+          useGitOpModalStore.getState().finishOp(opId, {
+            status: res.ok ? "success" : "error",
+            message: res.message,
+            logs: res.logs,
+          });
+        } else if (res.ok) {
+          get().pushToast(
+            "success",
+            remoteName
+              ? `${session.snapshot.repoName} 已刷新远端 ${remoteName}`
+              : `${session.snapshot.repoName} 已完成 Fetch 同步`
+          );
+        } else {
+          get().pushToast("error", res.message);
+        }
+        if (res.ok) {
+          await get().openRepo(path, true, get().activeRepoPath === path);
+        }
       } catch (err) {
-        get().pushToast("error", `Fetch 失败: ${String(err)}`);
+        if (opId) {
+          useGitOpModalStore.getState().finishOp(opId, {
+            status: "error",
+            message: `Fetch 失败: ${String(err)}`,
+          });
+        } else {
+          get().pushToast("error", `Fetch 失败: ${String(err)}`);
+        }
       } finally {
         patchSession(path, (s) => ({ ...s, fetchingRemote: false }));
       }
@@ -1846,20 +1878,44 @@ export const useRepoStore = create<RepoState>((set, get) => {
         get().pushToast("info", "演示模式下不支持真实提交代码");
         return false;
       }
+      const title = pushAfter
+        ? "提交并推送代码 (Commit & Push)"
+        : amend
+          ? "追加提交 (Commit --amend)"
+          : "提交更改 (Git Commit)";
+      const opId = useGitOpModalStore
+        .getState()
+        .startOp(
+          title,
+          `${session.snapshot.repoName} · 分支 ${session.snapshot.currentBranch}`
+        );
       patchSession(path, (s) => ({ ...s, committing: true }));
       try {
-        const msg = await api.commitChanges(path, message, amend, pushAfter);
+        const res = await api.commitChanges(
+          path,
+          message,
+          amend,
+          pushAfter,
+          opId
+        );
         patchSession(path, (s) => ({
           ...s,
           committing: false,
-          selectedFileDiff: null,
+          ...(res.ok ? { selectedFileDiff: null } : {}),
         }));
-        get().pushToast("success", msg);
+        useGitOpModalStore.getState().finishOp(opId, {
+          status: res.ok ? "success" : "error",
+          message: res.message,
+          logs: res.logs,
+        });
         await get().openRepo(path, true, get().activeRepoPath === path);
-        return true;
+        return res.ok;
       } catch (err) {
         patchSession(path, (s) => ({ ...s, committing: false }));
-        get().pushToast("error", String(err));
+        useGitOpModalStore.getState().finishOp(opId, {
+          status: "error",
+          message: String(err),
+        });
         return false;
       }
     },
@@ -1872,12 +1928,27 @@ export const useRepoStore = create<RepoState>((set, get) => {
         get().pushToast("info", "演示模式下不支持真实切换分支");
         return;
       }
+      const opId = useGitOpModalStore
+        .getState()
+        .startOp(
+          "切换工作分支 (Git Checkout)",
+          `${session.snapshot.repoName} · ${session.snapshot.currentBranch} → ${branchName}`
+        );
       try {
-        const msg = await api.checkoutBranch(path, branchName);
-        get().pushToast("success", msg);
-        await get().openRepo(path, true, get().activeRepoPath === path);
+        const res = await api.checkoutBranch(path, branchName, opId);
+        useGitOpModalStore.getState().finishOp(opId, {
+          status: res.ok ? "success" : "error",
+          message: res.message,
+          logs: res.logs,
+        });
+        if (res.ok) {
+          await get().openRepo(path, true, get().activeRepoPath === path);
+        }
       } catch (err) {
-        get().pushToast("error", String(err));
+        useGitOpModalStore.getState().finishOp(opId, {
+          status: "error",
+          message: String(err),
+        });
       }
     },
 
@@ -1902,25 +1973,48 @@ export const useRepoStore = create<RepoState>((set, get) => {
         get().pushToast("info", "演示模式下不支持 Pull 拉取");
         return null;
       }
+      const targetName = session.snapshot.currentBranch;
+      const sourceRef = options.remoteBranch
+        ? `${options.remote}/${options.remoteBranch}`
+        : options.remote;
+      const modeTag = options.rebase ? "Rebase" : "Merge";
+      set({
+        pullModalOpen: false,
+        pullModalPresetRemote: null,
+        pullModalPresetBranch: null,
+      });
+      const opId = useGitOpModalStore
+        .getState()
+        .startOp(
+          `拉取远端更新 (${modeTag})`,
+          `${session.snapshot.repoName} · ${sourceRef} → ${targetName}`
+        );
       patchSession(path, (s) => ({ ...s, pullingBranch: true }));
       try {
-        const res = await api.pullBranch(path, options);
+        const res = await api.pullBranch(path, options, opId);
         patchSession(path, (s) => ({ ...s, pullingBranch: false }));
         if (res.hasConflicts) {
-          get().pushToast("error", res.message);
+          useGitOpModalStore.getState().finishOp(opId, {
+            status: "conflict",
+            message: res.message,
+            conflictFiles: res.conflictFiles,
+            logs: res.logs,
+          });
         } else {
-          get().pushToast("success", res.message);
+          useGitOpModalStore.getState().finishOp(opId, {
+            status: res.ok ? "success" : "error",
+            message: res.message,
+            logs: res.logs,
+          });
         }
-        set({
-          pullModalOpen: false,
-          pullModalPresetRemote: null,
-          pullModalPresetBranch: null,
-        });
         await get().openRepo(path, true, get().activeRepoPath === path);
         return res;
       } catch (err) {
         patchSession(path, (s) => ({ ...s, pullingBranch: false }));
-        get().pushToast("error", String(err));
+        useGitOpModalStore.getState().finishOp(opId, {
+          status: "error",
+          message: String(err),
+        });
         return null;
       }
     },
@@ -2147,15 +2241,30 @@ export const useRepoStore = create<RepoState>((set, get) => {
         get().pushToast("info", "演示模式下不支持推送分支");
         return;
       }
+      const opId = useGitOpModalStore
+        .getState()
+        .startOp(
+          "推送分支到远端 (Git Push)",
+          `${session.snapshot.repoName} · ${branchName} → origin`
+        );
       set({ pushingBranch: true });
       try {
-        await api.pushBranchToRemote(path, branchName);
+        const res = await api.pushBranchToRemote(path, branchName, opId);
         set({ pushingBranch: false });
-        get().pushToast("success", `已将分支 ${branchName} 推送到 origin`);
-        await get().openRepo(path, true, get().activeRepoPath === path);
+        useGitOpModalStore.getState().finishOp(opId, {
+          status: res.ok ? "success" : "error",
+          message: res.message,
+          logs: res.logs,
+        });
+        if (res.ok) {
+          await get().openRepo(path, true, get().activeRepoPath === path);
+        }
       } catch (err) {
         set({ pushingBranch: false });
-        get().pushToast("error", String(err));
+        useGitOpModalStore.getState().finishOp(opId, {
+          status: "error",
+          message: String(err),
+        });
       }
     },
 
@@ -2284,7 +2393,7 @@ export const useRepoStore = create<RepoState>((set, get) => {
 
     openPlatformModal: async () => {
       set({ platformModalOpen: true });
-      if (!get().isDemoMode && api.isTauriRuntime()) {
+      if (!get().isDemoMode && api.isNativeBackendAvailable()) {
         try {
           const accounts = await api.listPlatformAccounts();
           set({ platformAccounts: accounts });
@@ -2297,7 +2406,7 @@ export const useRepoStore = create<RepoState>((set, get) => {
     closePlatformModal: () => set({ platformModalOpen: false }),
 
     loadAccountsAndMrs: async (repoPath) => {
-      if (!api.isTauriRuntime()) return;
+      if (!api.isNativeBackendAvailable()) return;
       try {
         const accounts = await api.listPlatformAccounts();
         set({ platformAccounts: accounts });
@@ -2325,7 +2434,7 @@ export const useRepoStore = create<RepoState>((set, get) => {
     },
 
     saveAccount: async (payload) => {
-      if (!api.isTauriRuntime()) {
+      if (!api.isNativeBackendAvailable()) {
         get().pushToast("info", "演示模式下无法写入系统凭据管理器");
         return false;
       }
@@ -2347,7 +2456,7 @@ export const useRepoStore = create<RepoState>((set, get) => {
     },
 
     removeAccount: async (accountId) => {
-      if (!api.isTauriRuntime()) return;
+      if (!api.isNativeBackendAvailable()) return;
       try {
         await api.deletePlatformAccount(accountId);
         get().pushToast("success", "已删除平台账号及对应本地凭据");
