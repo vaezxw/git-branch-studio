@@ -19,6 +19,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: "0.3.5",
+    date: "2026-12-03",
+    title: "全端插件在线同步更新、gbs upgrade 自升级与零限流 Release 清单",
+    notes: `### 本版重点升级
+- **Cursor / VS Code 扩展内置在线一键升级**：扩展每 24 小时自动检测 GitHub Releases 新版（也可点击侧边栏「检查在线更新」立即检查），一键下载 \`.vsix\` 自动安装并重载生效，无需商店审核即可实时同步新版。
+- **\`gbs upgrade\` 命令行自升级**：支持从 Release 直链在线更新单文件 \`gbs\` 引擎（兼容 Windows 运行中热替换），并自动串联 \`gbs setup\` 同步刷新 Antigravity / Cursor / Codex / WorkBuddy 本地插件。
+- **零限流 \`plugins.json\` 清单与可选商店自动上架**：发版流水线自动生成 \`plugins.json\` 绕开 GitHub API 匿名限流，并预置 Open VSX / VS Code Marketplace 自动发布接入。`,
+  },
+  {
     version: "0.3.4",
     date: "2026-12-03",
     title: "多 AI 平台插件化接入、实时 Git 进度弹窗与 Pull 下拉面板修复",

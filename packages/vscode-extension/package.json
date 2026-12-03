@@ -2,7 +2,7 @@
   "name": "git-branch-studio",
   "displayName": "Git Branch Studio",
   "description": "面向研发流程的多仓库 Git 分支治理工作台 & AI MCP 插件（支持 Cursor / VS Code / Windsurf / Trae）",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "publisher": "git-branch-studio",
   "license": "MIT",
   "engines": {
