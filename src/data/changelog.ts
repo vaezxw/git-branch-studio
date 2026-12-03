@@ -19,7 +19,7 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
-    version: "0.3.5",
+    version: "0.3.6",
     date: "2026-12-03",
     title: "全端插件在线同步更新、gbs upgrade 自升级与零限流 Release 清单",
     notes: `### 本版重点升级

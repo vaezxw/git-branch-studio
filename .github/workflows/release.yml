@@ -5,6 +5,9 @@ on:
     tags:
       - "v*"
 
+permissions:
+  contents: write
+
 jobs:
   publish-tauri:
     permissions:
@@ -42,7 +45,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build Tauri app & publish GitHub Release with Updater artifacts
-        uses: tauri-apps/tauri-action@v0.5
+        uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -55,8 +58,8 @@ jobs:
             ### 更新与安装方式
             - **已安装旧版桌面端（v0.2.0 起）**：直接打开客户端或点击右上角版本徽章即可一键在线检查、校验签名并自动重启完成升级。
             - **首次安装桌面端（Windows x64）**：下载下方 `*-setup.exe` 安装向导双击安装，自动保留已有分组、配置与凭据。
-            - **Cursor / VS Code 扩展**：下载下方 `git-branch-studio-*.vsix`（已内置 Win/macOS/Linux `gbs` 引擎），在扩展栏选择 **Install from VSIX...** 即可。
-            - **AI CLI / Antigravity / Codex / WorkBuddy**：下载对应平台 `gbs-*` 单文件后执行 `gbs setup` 一键接入。
+            - **Cursor / VS Code 扩展**：下载下方 `git-branch-studio-*.vsix`（已内置 Win/macOS/Linux `gbs` 引擎），在扩展栏安装后支持自动在线更新。
+            - **AI CLI / Antigravity / Codex / WorkBuddy**：下载对应平台 `gbs-*` 单文件后执行 `gbs setup` 一键接入（升级执行 `gbs upgrade`）。
             - **完整更新日志**：前往 [GitHub Release v__VERSION__](https://github.com/vaezxw/git-branch-studio/releases/tag/v__VERSION__) 查看源码改动与界面预览。
           releaseDraft: false
           prerelease: false
@@ -205,16 +208,22 @@ jobs:
             plugins.json \
             --clobber
 
-      - name: Publish VSIX to Open VSX Registry (Cursor / Antigravity / Windsurf)
-        if: ${{ secrets.OVSX_TOKEN != '' }}
+      - name: Publish VSIX to Open VSX Registry (if token configured)
         env:
           OVSX_PAT: ${{ secrets.OVSX_TOKEN }}
         run: |
-          npx --yes ovsx publish packages/vscode-extension/*.vsix
+          if [ -n "$OVSX_PAT" ]; then
+            npx --yes ovsx publish packages/vscode-extension/*.vsix
+          else
+            echo "OVSX_TOKEN 未配置，跳过 Open VSX 自动发布。"
+          fi
 
-      - name: Publish VSIX to VS Code Marketplace
-        if: ${{ secrets.VSCE_PAT != '' }}
+      - name: Publish VSIX to VS Code Marketplace (if token configured)
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
         run: |
-          npx --yes @vscode/vsce publish --packagePath packages/vscode-extension/*.vsix
+          if [ -n "$VSCE_PAT" ]; then
+            npx --yes @vscode/vsce publish --packagePath packages/vscode-extension/*.vsix
+          else
+            echo "VSCE_PAT 未配置，跳过 VS Code Marketplace 自动发布。"
+          fi

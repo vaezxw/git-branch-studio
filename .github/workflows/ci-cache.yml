@@ -5,8 +5,10 @@ on:
     branches:
       - main
     paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
       - "src-tauri/Cargo.toml"
-      - "src-tauri/Cargo.lock"
       - "pnpm-lock.yaml"
       - "package.json"
       - ".github/workflows/ci-cache.yml"
@@ -42,7 +44,7 @@ jobs:
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
-          workspaces: "./src-tauri -> target"
+          workspaces: ". -> target"
 
       - name: Install dependencies & build frontend
         run: |
@@ -50,4 +52,4 @@ jobs:
           pnpm build
 
       - name: Warmup Rust release dependencies cache
-        run: cargo build --release --manifest-path src-tauri/Cargo.toml
+        run: cargo build --release -p git-branch-studio
