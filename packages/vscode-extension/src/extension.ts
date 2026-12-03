@@ -2,6 +2,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { GbsRpcClient } from "./gbsRpcClient";
+import { checkExtensionUpdates } from "./updater";
 
 function findWorkspaceGitRepos(): string[] {
   const folders = vscode.workspace.workspaceFolders ?? [];
@@ -87,12 +88,16 @@ class LauncherSidebarProvider implements vscode.WebviewViewProvider {
   <button id="mcpBtn" style="width:100%;margin-top:8px;padding:7px 12px;border:1px solid var(--vscode-widget-border);border-radius:6px;cursor:pointer;background:transparent;color:var(--vscode-foreground);">
     为当前工作区接入 AI MCP
   </button>
+  <button id="updBtn" style="width:100%;margin-top:6px;padding:6px 12px;border:1px solid var(--vscode-widget-border);border-radius:6px;cursor:pointer;background:transparent;color:var(--vscode-descriptionForeground);font-size:11px;">
+    检查在线更新
+  </button>
   <div style="margin-top:14px;font-size:11px;font-weight:600;opacity:.75;">检测到的工作区仓库 (${repos.length})</div>
   <ul style="padding-left:16px;margin-top:6px;">${repoListHtml}</ul>
   <script>
     const vscode = acquireVsCodeApi();
     document.getElementById("openBtn").addEventListener("click", () => vscode.postMessage({ type: "open" }));
     document.getElementById("mcpBtn").addEventListener("click", () => vscode.postMessage({ type: "setupMcp" }));
+    document.getElementById("updBtn").addEventListener("click", () => vscode.postMessage({ type: "checkUpdates" }));
   </script>
 </body>
 </html>`;
@@ -102,6 +107,8 @@ class LauncherSidebarProvider implements vscode.WebviewViewProvider {
         this.onOpenWorkbench();
       } else if (msg.type === "setupMcp") {
         void vscode.commands.executeCommand("gitBranchStudio.setupMcp");
+      } else if (msg.type === "checkUpdates") {
+        void vscode.commands.executeCommand("gitBranchStudio.checkUpdates");
       }
     });
   }
@@ -263,11 +270,20 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.commands.registerCommand("gitBranchStudio.openWorkbench", openWorkbench),
     vscode.commands.registerCommand("gitBranchStudio.setupMcp", () => setupWorkspaceMcpConfig(rpc)),
+    vscode.commands.registerCommand("gitBranchStudio.checkUpdates", () =>
+      checkExtensionUpdates(context, output, true)
+    ),
     vscode.window.registerWebviewViewProvider(
       "gitBranchStudio.launcherView",
       new LauncherSidebarProvider(openWorkbench)
     )
   );
+
+  // 静默延迟检查扩展更新（24 小时节流）
+  const updateTimer = setTimeout(() => {
+    void checkExtensionUpdates(context, output, false);
+  }, 5000);
+  context.subscriptions.push(new vscode.Disposable(() => clearTimeout(updateTimer)));
 }
 
 export function deactivate(): void {}

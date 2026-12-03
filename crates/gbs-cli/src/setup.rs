@@ -192,6 +192,44 @@ pub fn upsert_codex_mcp_toml(existing_raw: Option<&str>, command_path: &str) -> 
     joined
 }
 
+fn copy_binary_safe(src: &Path, dest: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dest.parent().unwrap())
+        .map_err(|e| format!("创建插件 bin 目录失败: {}", e))?;
+    let same_file = std::fs::canonicalize(src).ok() == std::fs::canonicalize(dest).ok();
+    if same_file {
+        return Ok(());
+    }
+    let backup = dest.with_extension(if cfg!(target_os = "windows") {
+        "exe.old"
+    } else {
+        "old"
+    });
+    if backup.exists() {
+        let _ = std::fs::remove_file(&backup);
+    }
+    if dest.exists() {
+        // Windows 允许将正在被 MCP 进程锁定的 exe 重命名为 .old，然后再写入新版本
+        let _ = std::fs::rename(dest, &backup);
+    }
+    if let Err(e) = std::fs::copy(src, dest) {
+        if backup.exists() && !dest.exists() {
+            let _ = std::fs::rename(&backup, dest);
+        }
+        return Err(format!(
+            "复制二进制到 `{}` 失败（若宿主正在运行该 MCP，请先在 MCP 设置中暂停后重试）: {}",
+            dest.display(),
+            e
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dest, std::fs::Permissions::from_mode(0o755));
+    }
+    let _ = std::fs::remove_file(&backup);
+    Ok(())
+}
+
 fn setup_antigravity(
     home: &Path,
     current_exe: &Path,
@@ -216,20 +254,7 @@ fn setup_antigravity(
     )?;
 
     if !dry_run {
-        std::fs::create_dir_all(bin_dest.parent().unwrap())
-            .map_err(|e| format!("创建插件 bin 目录失败: {}", e))?;
-        // 避免自己覆盖自己正在运行的 exe 时在 Windows 上被锁定：先对比路径或尝试覆盖
-        let same_file = std::fs::canonicalize(current_exe).ok()
-            == std::fs::canonicalize(&bin_dest).ok();
-        if !same_file {
-            if let Err(e) = std::fs::copy(current_exe, &bin_dest) {
-                return Err(format!(
-                    "复制二进制到 `{}` 失败（若 Antigravity 正在运行该 MCP，请先在 MCP 设置中暂停后重试）: {}",
-                    bin_dest.display(),
-                    e
-                ));
-            }
-        }
+        copy_binary_safe(current_exe, &bin_dest)?;
     }
 
     write_text_file(&plugin_dir.join("plugin.json"), EMBEDDED_ANTIGRAVITY_PLUGIN_JSON, dry_run)?;
@@ -284,14 +309,7 @@ fn setup_cursor(
     let plugin_bin_slash = normalize_slash_path(&plugin_bin_dest);
 
     if !dry_run {
-        std::fs::create_dir_all(plugin_bin_dest.parent().unwrap())
-            .map_err(|e| format!("创建 Cursor 插件 bin 目录失败: {}", e))?;
-        let same_file = std::fs::canonicalize(current_exe).ok()
-            == std::fs::canonicalize(&plugin_bin_dest).ok();
-        if !same_file {
-            std::fs::copy(current_exe, &plugin_bin_dest)
-                .map_err(|e| format!("复制二进制到 `{}` 失败: {}", plugin_bin_dest.display(), e))?;
-        }
+        copy_binary_safe(current_exe, &plugin_bin_dest)?;
     }
 
     let plugin_mcp_json = merge_mcp_json_content(None, "git-branch-studio", &plugin_bin_slash)?;

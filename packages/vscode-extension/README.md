@@ -4,10 +4,16 @@
 
 ## 安装方式
 
-- 在 Cursor / VS Code 扩展面板点击右上角 **`...` → Install from VSIX...**，选择 `git-branch-studio-0.3.3.vsix` 即可安装。
+- 在 Cursor / VS Code 按 `Ctrl + Shift + P` → `Extensions: Install from VSIX...`，选择 `git-branch-studio-*.vsix` 即可安装。
 - 或使用命令行：
   ```bash
-  cursor --install-extension git-branch-studio-0.3.3.vsix
+  cursor --install-extension git-branch-studio-0.3.4.vsix
   # 或
-  code --install-extension git-branch-studio-0.3.3.vsix
+  code --install-extension git-branch-studio-0.3.4.vsix
   ```
+
+## 在线同步更新
+
+1. **零商店依赖内置在线升级**：扩展启动后每 24 小时自动检查 GitHub Releases 最新版本（也可在侧边栏点击 **「检查在线更新」** 或运行命令 `Git Branch Studio: 检查扩展与插件更新`），点击 **「一键在线更新」** 即可自动下载新版 `.vsix` 安装并重载生效。
+2. **命令行自更新**：使用 `gbs upgrade`（或 `gbs upgrade --check`）可在线下载新版单文件引擎并自动刷新 Antigravity / Cursor / Codex / WorkBuddy 本地插件。
+3. **自动同步上架商店（CI 可选）**：在 GitHub 仓库 Secrets 中配置 `OVSX_TOKEN`（[Open VSX](https://open-vsx.org/)，供 Cursor / Antigravity IDE / Windsurf 自动更新）和/或 `VSCE_PAT`（VS Code Marketplace），打 `v*` 标签发版时流水线会自动同步推送。

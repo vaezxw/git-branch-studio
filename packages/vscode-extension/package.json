@@ -15,7 +15,8 @@
   "activationEvents": [
     "onView:gitBranchStudio.launcherView",
     "onCommand:gitBranchStudio.openWorkbench",
-    "onCommand:gitBranchStudio.setupMcp"
+    "onCommand:gitBranchStudio.setupMcp",
+    "onCommand:gitBranchStudio.checkUpdates"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -45,6 +46,10 @@
       {
         "command": "gitBranchStudio.setupMcp",
         "title": "Git Branch Studio: 为当前工作区接入 MCP 服务"
+      },
+      {
+        "command": "gitBranchStudio.checkUpdates",
+        "title": "Git Branch Studio: 检查扩展与插件更新"
       }
     ]
   },

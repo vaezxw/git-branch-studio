@@ -2,6 +2,7 @@ pub mod guard;
 pub mod mcp;
 pub mod rpc;
 pub mod setup;
+pub mod upgrade;
 #[cfg(test)]
 mod tests;
 
@@ -21,6 +22,8 @@ fn print_help() {
           gbs setup [--platform <p>] [--repo <path>] [--dry-run] [--register-protocol]\n\
                                                   一键自动配置 Antigravity / Cursor / Codex / WorkBuddy\n\
           gbs open [<repoPath>]                   唤起 Git Branch Studio 桌面端并打开指定仓库\n\
+          gbs upgrade [--check] [--force] [--no-sync]\n\
+                                                  从 GitHub Releases 在线检查并升级 gbs 及插件二进制\n\
           gbs check-cmd [--repo <path>] <cmd...>  校验拟执行的 Git 命令是否违反分支治理规范 (拦截退出码 2)\n\
           gbs doctor [--repo <path>]              检查本地 Git、平台账号配置与仓库规则健康状态\n\
           gbs --version                           显示版本号\n\
@@ -289,6 +292,18 @@ async fn main() -> ExitCode {
                 }
                 Err(e) => {
                     eprintln!("启动桌面客户端失败：{}", e);
+                    ExitCode::from(1)
+                }
+            }
+        }
+        "upgrade" | "update" => {
+            let check_only = args[1..].iter().any(|a| a == "--check");
+            let force = args[1..].iter().any(|a| a == "--force");
+            let sync_plugins = !args[1..].iter().any(|a| a == "--no-sync");
+            match upgrade::run_upgrade(check_only, force, sync_plugins).await {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("更新失败：{}", e);
                     ExitCode::from(1)
                 }
             }

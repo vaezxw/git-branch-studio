@@ -161,11 +161,60 @@ jobs:
           pnpm run compile
           npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository
 
-      - name: Upload VSIX and standalone gbs binaries to Release
+      - name: Generate plugins.json manifest for zero-ratelimit updates
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const tag = process.env.TAG;
+            const vsixFile = fs.readdirSync("packages/vscode-extension").find(f => f.endsWith(".vsix"));
+            const base = `https://github.com/vaezxw/git-branch-studio/releases/download/${tag}`;
+            const assets = {};
+            if (vsixFile) {
+              assets.vsix = {
+                name: vsixFile,
+                url: `${base}/${vsixFile}`,
+                size: fs.statSync(path.join("packages/vscode-extension", vsixFile)).size
+              };
+            }
+            for (const f of fs.readdirSync("gbs-bins")) {
+              if (!f.startsWith("gbs-")) continue;
+              assets[f] = {
+                name: f,
+                url: `${base}/${f}`,
+                size: fs.statSync(path.join("gbs-bins", f)).size
+              };
+            }
+            const manifest = {
+              tag,
+              releaseUrl: `https://github.com/vaezxw/git-branch-studio/releases/tag/${tag}`,
+              assets
+            };
+            fs.writeFileSync("plugins.json", JSON.stringify(manifest, null, 2) + "\n");
+          '
+
+      - name: Upload VSIX, plugins.json and standalone gbs binaries to Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release upload "${{ github.ref_name }}" \
             packages/vscode-extension/*.vsix \
             gbs-bins/gbs-* \
+            plugins.json \
             --clobber
+
+      - name: Publish VSIX to Open VSX Registry (Cursor / Antigravity / Windsurf)
+        if: ${{ secrets.OVSX_TOKEN != '' }}
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_TOKEN }}
+        run: |
+          npx --yes ovsx publish packages/vscode-extension/*.vsix
+
+      - name: Publish VSIX to VS Code Marketplace
+        if: ${{ secrets.VSCE_PAT != '' }}
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          npx --yes @vscode/vsce publish --packagePath packages/vscode-extension/*.vsix

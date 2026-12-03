@@ -281,3 +281,27 @@ fn test_setup_merges_cursor_and_codex_configs_without_clobbering() {
     );
     assert!(updated_again.contains("D:/New/gbs.exe"));
 }
+
+#[test]
+fn test_upgrade_semver_and_safe_replace() {
+    assert!(crate::upgrade::is_newer_version("v0.3.5", "0.3.4"));
+    assert!(crate::upgrade::is_newer_version("0.4.0", "0.3.9"));
+    assert!(!crate::upgrade::is_newer_version("v0.3.4", "0.3.4"));
+    assert!(!crate::upgrade::is_newer_version("v0.3.3", "0.3.4"));
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_dir = std::env::temp_dir().join(format!("gbs-upg-test-{}-{}", std::process::id(), nanos));
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let old_file = tmp_dir.join("gbs.exe");
+    let new_file = tmp_dir.join("gbs.new.exe");
+    std::fs::write(&old_file, b"old-binary").unwrap();
+    std::fs::write(&new_file, b"new-binary").unwrap();
+
+    crate::upgrade::replace_executable_safe(&new_file, &old_file).unwrap();
+    assert_eq!(std::fs::read(&old_file).unwrap(), b"new-binary");
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
