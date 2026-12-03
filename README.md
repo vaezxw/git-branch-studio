@@ -4,9 +4,9 @@
   <img src="./public/brand-icon.svg" width="72" height="72" alt="Git Branch Studio Logo" />
 </p>
 
-面向研发流程的多仓库 Git 分支治理工作台（桌面端客户端）。结合 **SourceTree 风格的多分支图谱与精细代码操作** 和 **研发规范泳道治理能力**，解决团队日常开发中的分支混乱、`test` 环境污染、`hotfix` 漏合以及多项目并行切换与慢加载问题。
+面向研发流程的多仓库 Git 分支治理工作台（桌面端客户端 & 多 AI 开发平台插件引擎）。结合 **SourceTree 风格的多分支图谱与精细代码操作**、**研发规范泳道治理能力** 以及 **MCP / IDE 扩展双栖接入体系**，解决团队日常开发与 AI 辅助编程中的分支混乱、`test` 环境污染、`hotfix` 漏合以及多项目并行切换与慢加载问题。
 
-> **立即体验**：前往 [GitHub Releases](https://github.com/vaezxw/git-branch-studio/releases/latest) 下载 Windows 安装包（`.exe` / `.msi`），已安装 `v0.2.0` 及以上版本支持客户端内一键检测并自动升级。
+> **立即体验**：前往 [GitHub Releases](https://github.com/vaezxw/git-branch-studio/releases/latest) 下载 Windows 桌面端安装包（`*-setup.exe` / `.msi`）、全平台 Cursor / VS Code 扩展（`*.vsix`）或各系统单文件引擎 `gbs`；桌面端、IDE 扩展与 `gbs` CLI 均支持在线一键检查并升级。
 
 ---
 
@@ -84,84 +84,60 @@
   - 集成 `tauri-plugin-updater` 与 `tauri-plugin-process`，基于 Ed25519 数字签名与 GitHub Releases `latest.json` 清单自动检查新版，支持 Markdown 富文本更新说明预览与一键下载重启升级；
   - 顶栏提供 **一键卸载客户端** 入口，自动识别 NSIS / MSI 安装包并释放主进程文件锁拉起系统卸载向导，支持按需同步清理本地缓存配置与系统凭据（绝不删改本地 Git 源码目录）。
 
+### 6. 多 AI 开发平台插件化接入（MCP + IDE 扩展 + MCP Apps）
+- **让 AI 遵循团队分支红线**：通过零运行时依赖的单文件 Rust 引擎 `gbs` 提供标准 MCP Server（`gbs mcp`），暴露 **13 个模型可见治理工具**（仓库巡检、流向规范校验、`merge-tree` 无感预检、两阶段安全合并、规范建分支、`test` 重组、Hotfix 漏合追踪与回流、快照查看与回滚、MR/PR 协同）及 2 个内部 UI 工具。
+- **高危终端命令前置守卫**：提供 `gbs check-cmd`，可作为 `PreToolUse` Hook 自动拦截 `git merge origin/test`、`git pull origin test`、`git push --force origin main` 与 `git reset --hard` 等高危操作并引导改用 `gbs_*` 工具。
+- **Antigravity 原生 MCP Apps（SEP-1865）**：内嵌单文件交互工作台（`ui://git-branch-studio/workbench.html`），支持侧边栏与全局视图直接打开泳道、预检与 Hotfix 卡片，并支持一键将冲突文件反向交由当前对话 AI 分析解法。
+- **Cursor / VS Code 通用嵌入式工作台（`.vsix`）**：通过 `gbs rpc` 守护进程把完整 React 19 工作台（DAG 图谱、泳道画布、Diff 查看器）嵌进 IDE 侧边栏与编辑区，并内置零商店依赖的在线自动升级能力。
+- **跨进程锁与跨端凭据共享**：桌面端与所有 AI 插件共用基于路径哈希的跨进程写锁（防止 `.git/index.lock` 互踩）与系统凭据管理器（GitLab/GitHub Token 配一次全端通用）。
+
 ---
 
 ## 二、技术架构构成
 
+采用 **“一核、双通道、多形态”**（Cargo Workspace + 统一前端传输抽象）架构：
+
 | 层级 | 核心技术与依赖 | 职责说明 |
 | :--- | :--- | :--- |
-| **桌面运行时** | Tauri v2 | 跨平台轻量容器、窗口生命周期、原生态文件对话框 |
-| **后端核心引擎** | Rust (`tokio`, `serde`, `regex`, `thiserror`) | 原生 Git CLI 调度（隐藏 Windows 控制台黑框、注入 `LC_ALL=C` 与 `core.quotepath=false`）、按仓异步写锁隔离、临时 Worktree 生命周期管理 |
-| **网络与安全存储** | `reqwest` (`native-tls`), `keyring`, `url` | 走系统原生 TLS（Schannel）对接 GitLab v4 / GitHub REST API；Token 存入操作系统凭据管理器 |
-| **文件变化监听** | `notify` v8 | 多仓独立监听 `.git` 目录变化并分流触发引用/索引更新事件 |
-| **前端视图框架** | React 19 + TypeScript + Vite 6 + Tailwind CSS v4 | 暗色高密度工程风 UI、自研双模 Diff 查看器、SVG 多轨 DAG 图谱 |
+| **共享核心引擎 (`gbs-core`)** | Rust (`tokio`, `serde`, `regex`, `notify` v8, `reqwest`, `keyring`) | 原生 Git CLI 调度（隐藏 Windows 控制台黑框、注入 `LC_ALL=C` 与 `core.quotepath=false`）、进程内 + 跨进程文件写锁、隔离 Worktree 生命周期、GitLab/GitHub 适配器与多仓 `.git` 文件监听 |
+| **统一原生入口 (`gbs-cli`)** | Rust single binary (`gbs` / `gbs.exe`) | 提供 `gbs mcp`（stdio MCP + SEP-1865 资源）、`gbs rpc`（IDE 扩展并发 JSON-RPC 守护）、`gbs setup`（多平台一键接入）、`gbs check-cmd`（高危命令守卫）、`gbs upgrade`（在线自升级）、`gbs doctor`（环境自检） |
+| **桌面运行时 (`src-tauri`)** | Tauri v2 | 轻量桌面外壳、窗口生命周期、原生态对话框、Ed25519 签名更新与 `gbs://` 深度链接直开 |
+| **IDE 扩展宿主 (`packages/vscode-extension`)** | TypeScript + VS Code Extension API | 托管全平台 `gbs` 进程、桥接 Webview RPC 与文件监听事件、一键写入 `.cursor/mcp.json` / `.vscode/mcp.json`、内置在线 `.vsix` 升级 |
+| **前端视图框架 (`src/`)** | React 19 + TypeScript + Vite 6 + Tailwind CSS v4 + `@modelcontextprotocol/ext-apps` | 统一 `TransportAdapter`（兼容 Tauri / VS Code Webview）、双模 Diff 查看器、SVG 多轨 DAG 图谱，以及独立单文件构建的 MCP App 交互面板 |
 | **状态与可视化** | Zustand v5 + `@xyflow/react` v12 + `lucide-react` | 多仓 `Session Map` 状态隔离与激活投影、泳道拓扑交互画布 |
 
 ### 项目目录结构
 
 ```text
 git-branch-studio/
+├── Cargo.toml                        # Rust Workspace 根配置 (gbs-core / gbs-cli / src-tauri)
 ├── docs/
+│   ├── ai-plugin-feasibility-plan.md # 多 AI 平台插件化可行性计划书与架构设计
 │   └── images/                       # 客户端核心功能与主题展示图
-├── package.json
-├── vite.config.ts
-├── index.html
+├── crates/
+│   ├── gbs-core/                     # 零 UI 依赖的核心分支治理、平台协同与文件监听引擎
+│   └── gbs-cli/                      # 单文件原生程序 gbs (mcp / rpc / setup / upgrade / check-cmd / doctor / open)
+├── packages/
+│   └── vscode-extension/             # Cursor / VS Code / Windsurf 通用 .vsix 扩展
+├── plugins/
+│   ├── shared/skills/                # 跨平台通用分支治理 SKILL.md
+│   ├── antigravity/                  # Antigravity (反重力) 插件包与一键安装脚本
+│   ├── cursor/                       # Cursor Local Plugin (.cursor-plugin) 与规则
+│   ├── codex/                        # OpenAI Codex 配置模板与 PreToolUse 守卫指引
+│   └── workbuddy/                    # WorkBuddy / CodeBuddy Skill 与连接器接入指南
 ├── src/
-│   ├── api/tauri.ts                  # Tauri IPC 命令与事件订阅封装
+│   ├── api/
+│   │   ├── transport.ts              # Tauri / VS Code Webview 多端统一传输抽象层
+│   │   └── tauri.ts                  # 前后端命令与事件订阅统一入口
+│   ├── mcp-app/                      # Antigravity SEP-1865 单文件交互式工作台 UI
 │   ├── types/git.ts                  # 前后端共享数据契约
-│   ├── stores/
-│   │   ├── useRepoStore.ts           # 多仓 Session Map 状态管理与本地摘要缓存
-│   │   ├── useThemeStore.ts          # 四模外观（含液态玻璃）与自定义主题色引擎
-│   │   └── useUpdateStore.ts         # GitHub Releases 自动检测更新与安装状态管理
-│   ├── mocks/demoRepo.ts             # 纯浏览器演示模式只读数据
-│   ├── utils/
-│   │   ├── commitGraphLayout.ts      # Active Lanes 单遍 DAG 轨线布局算法
-│   │   └── roles.ts                  # 分支角色元数据与时间格式化
-│   ├── components/
-│   │   ├── BrandLogo.tsx             # 与任务栏同源的统一品牌矢量徽标
-│   │   ├── MarkdownPreview.tsx       # 更新日志 Markdown 富文本安全预览组件
-│   │   ├── ThemeSwitcher.tsx         # 浅色/深色/跟随系统/液态玻璃切换与调色盘
-│   │   ├── UpdateModal.tsx           # 版本更新弹窗与顶栏更新徽章入口
-│   │   ├── UninstallModal.tsx        # 客户端一键卸载与配置凭据清理弹窗
-│   │   ├── RepoTabBar.tsx            # 顶部品牌锚点、多仓标签页、卸载与主题栏
-│   │   ├── TopBar.tsx                # 单仓 Sync (Fetch/Pull/Push) 与治理操作栏
-│   │   ├── CommitGraphPanel.tsx      # 多分支 DAG 图谱表格与筛选工具栏
-│   │   ├── DiffViewer.tsx            # Diff 对比与完整文件内容双模查看器
-│   │   ├── CommitDrawer.tsx          # 画布视图右侧提交与文件对比抽屉
-│   │   ├── MergePreviewModal.tsx     # 规则拦截、冲突预检、合并与提 MR/PR 弹窗
-│   │   ├── CreateBranchModal.tsx     # 场景化规范新建分支弹窗
-│   │   ├── PullBranchModal.tsx       # SourceTree 风格选择远端与分支拉取弹窗
-│   │   ├── RebuildTestModal.tsx      # 测试分支 Dry-run 预演与重组向导
-│   │   ├── BackupModal.tsx           # refs/gbs-backup/* 快照回滚弹窗
-│   │   ├── PlatformSettingsModal.tsx # GitLab / GitHub 平台 Token 配置中心
-│   │   └── HelpModal.tsx             # 客户端快速上手指南
-│   └── views/
-│       ├── TreeWorkbenchView.tsx     # 树形列表工作台（默认首页）
-│       ├── MultiRepoOverview.tsx     # 多仓总览看板、分组与跨仓联动
-│       ├── SwimlaneCanvas/           # 业务泳道画布与分支节点卡片
-│       ├── HotfixTrackerView.tsx     # Hotfix 漏合追踪与批量回流面板
-│       └── CustomerMatrixView.tsx    # 客户定制分支版本矩阵
-└── src-tauri/
-    ├── Cargo.toml
-    ├── tauri.conf.json
-    ├── capabilities/default.json
-    └── src/
-        ├── lib.rs / main.rs          # Tauri 初始化、状态托管与 IPC 注册
-        ├── watcher.rs                # 多仓库独立 .git 文件监听器
-        ├── commands/mod.rs           # Tauri Commands 暴露层
-        ├── git/
-        │   ├── executor.rs           # 原生 git CLI 异步执行封装
-        │   ├── analyzer.rs           # 仓库扫描、引用解析、冲突预检、Hotfix 漏合检测
-        │   ├── worktree.rs           # 仓库写互斥锁、隔离 Worktree 与快照备份
-        │   ├── operations.rs         # 合并执行、重建 test、批量回流与跨仓联动
-        │   └── workbench.rs          # Commit 图谱、文件 Diff、暂存提交与日常操作
-        ├── workflow/
-        │   ├── config.rs             # .git-workflow.json 读写与默认规则模板
-        │   └── rules.rs              # 分支分类正则与流向规则校验
-        └── platform/
-            ├── mod.rs                # Remote URL 解析、账号匹配与 Keyring 存储
-            ├── gitlab.rs             # GitLab API v4 适配器
-            └── github.rs             # GitHub REST API 适配器
+│   ├── stores/                       # Repo / Theme / Update 状态管理
+│   ├── components/                   # DAG 图谱、Diff 查看器、弹窗与主题引擎
+│   └── views/                        # 树形工作台、多仓总览、泳道画布、Hotfix 与客户矩阵
+├── src-tauri/                        # Tauri v2 桌面端外壳
+├── vite.config.ts                    # 桌面端前端构建配置
+├── vite.mcp-app.config.ts            # Antigravity 单文件 MCP App 构建配置 (dist-mcp/)
+└── vite.webview.config.ts            # VS Code / Cursor 扩展 Webview 构建配置
 ```
 
 ---
@@ -185,15 +161,28 @@ pnpm tauri dev
 > 若当前终端是在安装 Rust 之前打开的且提示 `cargo` 未找到，请先刷新环境变量或重启终端，或临时执行：
 > `$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"; pnpm tauri dev`
 
-### 3. 前端类型检查与 Rust 静态检查
+### 3. 构建多端产物 & 全仓静态检查与测试
 ```powershell
-# 前端 TypeScript 检查
+# 前端类型检查
 pnpm exec tsc --noEmit
 
-# Rust 编译与 Clippy 静态检查
-cd src-tauri
-cargo check
-cargo clippy --no-deps
+# 构建 Antigravity 单文件 MCP App（gbs-cli 编译时会自动内嵌）
+pnpm run build:mcp-app
+
+# Rust 全 Workspace 编译、Clippy 检查与单元测试
+cargo check --workspace
+cargo clippy --workspace --no-deps
+cargo test --workspace
+
+# 编译单文件原生二进制 gbs（输出至 target/release/gbs.exe 或 gbs）
+cargo build --release -p gbs-cli
+
+# 构建并打包 Cursor / VS Code 扩展 (.vsix)
+pnpm run build:webview
+cd packages/vscode-extension
+pnpm install --no-frozen-lockfile
+pnpm run compile
+npx @vscode/vsce package --no-dependencies --allow-missing-repository
 ```
 
 *(注：若只运行 `pnpm dev` 并用浏览器访问 `http://localhost:1420/`，受浏览器沙箱限制无法调用系统文件夹选择器与本地 Git 进程，可点击首页「加载多仓库演示工作区」体验界面。)*
@@ -250,14 +239,58 @@ pnpm tauri build
 - **MSI 企业安装包**：`src-tauri/target/release/bundle/msi/Git Branch Studio_<version>_x64_en-US.msi`
 - **免安装绿色单文件可执行程序**：`src-tauri/target/release/git-branch-studio.exe`
 
-### 2. GitHub Actions 自动打包与推送更新
-已配置 `.github/workflows/release.yml` 与客户端自动更新（Ed25519 私钥存于 GitHub Secrets `TAURI_SIGNING_PRIVATE_KEY`）：
-1. 同步更新 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 中的版本号；
-2. 提交并推送 `v*` 标签即可触发云端自动编译、签名、发布 Release 与 `latest.json`：
+### 2. GitHub Actions 自动打包与多平台同步发布
+已配置 `.github/workflows/release.yml` 与全端自动更新：
+1. 同步更新 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`crates/*/Cargo.toml`、`packages/vscode-extension/package.json`、`plugins/*` 中的版本号；
+2. 先提交推送 `main`，再推送 `v*` 标签即可触发云端自动编译并同步挂出全部产物（Windows 桌面端签名包与 `latest.json`、Windows/macOS/Linux 四平台 `gbs` 二进制、全平台通用 `.vsix` 扩展包及 `plugins.json` 清单）：
 ```powershell
 git add -A
-git commit -m "chore: release v0.2.0"
-git tag -a v0.2.0 -m "Release v0.2.0"
-git push origin main v0.2.0
+git commit -m "chore: release v0.3.6"
+git push origin main
+git tag -a v0.3.6 -m "Release v0.3.6"
+git push origin v0.3.6
 ```
-3. 已安装 `v0.2.0` 及以上版本的电脑在启动或点击顶栏版本徽章后，会自动检测新版并一键下载签名包升级重启。
+3. 已安装 `v0.2.0+` 桌面端、`v0.3.5+` IDE 扩展或 `gbs` CLI 的环境均支持自动/一键在线检查并升级；若在 GitHub Secrets 配置 `OVSX_TOKEN` / `VSCE_PAT`，发版时还会自动同步上架 Open VSX 与 VS Code Marketplace。
+
+---
+
+## 六、AI 开发平台插件接入指南
+
+### 1. 平台适配矩阵
+
+| 目标平台 | 支持形态 | 核心能力 |
+| :--- | :--- | :--- |
+| **Cursor** | `.vsix` 扩展 + Local Plugin (`MCP + Skill + Rule`) | 侧边栏/编辑区完整工作台、15 个 `gbs_*` 工具、自动在线更新 |
+| **VS Code / Windsurf / Trae** | `.vsix` 扩展 + `MCP` | 侧边栏/编辑区完整工作台、一键写入 `.vscode/mcp.json` / `.cursor/mcp.json` |
+| **Antigravity（反重力）** | 原生 Plugin + **MCP Apps（SEP-1865）** | 15 个工具 + 侧边栏/全局交互面板，支持将冲突文件反向交给 AI 解冲突 |
+| **OpenAI Codex** | CLI / Desktop / IDE (`config.toml` + `SKILL.md` + Hook) | 全端共享 `gbs mcp`、支持 `gbs check-cmd` 作为 `PreToolUse` 守卫 |
+| **WorkBuddy / CodeBuddy** | 自定义连接器 (`stdio`) + Skill 导入 | 零配置接入 `gbs mcp` 与分支治理 SOP 技能 |
+
+### 2. 一键接入 AI 平台（推荐）
+
+从 [GitHub Releases](https://github.com/vaezxw/git-branch-studio/releases/latest) 下载对应系统的 `gbs` 单文件（或自行编译 `target/release/gbs.exe`）后，直接运行：
+
+```powershell
+# 自动探测本机已安装的 Antigravity / Cursor / Codex / WorkBuddy 并写入配置
+.\gbs.exe setup
+
+# 或指定接入特定平台（支持 all / antigravity / cursor / codex / workbuddy）
+.\gbs.exe setup --platform cursor --repo "你的仓库路径"
+
+# 常用维护命令
+.\gbs.exe doctor --repo .          # 自检 Git 环境、平台账号与仓库规则
+.\gbs.exe upgrade --check          # 检查新版 gbs（支持 gbs upgrade 一键自更新）
+.\gbs.exe check-cmd "git status"   # 高危 Git 命令前置规则校验（违规则退出码 2）
+.\gbs.exe open .                   # 从终端一键唤起桌面客户端打开当前仓库
+```
+
+> **提示**：各平台详细配置说明与模板请参阅 [`plugins/antigravity/README.md`](./plugins/antigravity/README.md)、[`plugins/cursor/README.md`](./plugins/cursor/README.md)、[`plugins/codex/README.md`](./plugins/codex/README.md)、[`plugins/workbuddy/README.md`](./plugins/workbuddy/README.md) 与 [`docs/ai-plugin-feasibility-plan.md`](./docs/ai-plugin-feasibility-plan.md)。
+
+### 3. 安装 Cursor / VS Code 可视化扩展（`.vsix`）
+
+1. 从 Releases 下载 `git-branch-studio-<version>.vsix`（请**不要**在 Windows 文件管理器里直接双击，以免被 Visual Studio 安装器误拦截）。
+2. 在 Cursor / VS Code 中按 **`Ctrl + Shift + P`** → 输入 **`Install from VSIX`** → 选中 `.vsix` 安装；或直接运行命令行：
+   ```powershell
+   cursor --install-extension git-branch-studio-0.3.6.vsix
+   ```
+3. 安装后点击左侧活动栏 **Git Branch Studio** 图标即可打开工作台，也可点击侧边栏 **「为当前工作区接入 AI MCP」** 与 **「检查在线更新」**。
