@@ -14,11 +14,13 @@ import {
 import { useEffect } from "react";
 import {
   getLaunchRepoArg,
+  isMcpAppRuntime,
   isNativeBackendAvailable,
   isTauriRuntime,
   isVscodeWebviewRuntime,
   notifyWebviewReady,
   subscribeGitOpProgress,
+  subscribeMcpRepoIntent,
   subscribeRepoFsChange,
   subscribeRepoIndexChange,
   subscribeWorkspaceRepos,
@@ -195,6 +197,45 @@ export function App() {
     return () => {
       if (unlistenWs) unlistenWs();
     };
+  }, []);
+
+  // 监听 Antigravity MCP App 宿主的仓库与页签打开意图
+  useEffect(() => {
+    if (!isMcpAppRuntime()) return;
+    const mapTab = (raw?: string) => {
+      if (raw === "lanes" || raw === "canvas") return "canvas" as const;
+      if (raw === "hotfix") return "hotfix" as const;
+      if (raw === "customer") return "customer" as const;
+      if (raw === "tree") return "tree" as const;
+      return null;
+    };
+
+    return subscribeMcpRepoIntent((intent) => {
+      void (async () => {
+        const store = useRepoStore.getState();
+        if (intent.repoPath) {
+          await store.openRepo(intent.repoPath, false, true);
+          const mapped = mapTab(intent.tab);
+          if (mapped) {
+            useRepoStore.getState().setActiveTab(mapped);
+          }
+          return;
+        }
+        if (intent.availableRepos && intent.availableRepos.length > 0) {
+          const hadAnyRepos =
+            store.openedRepoPaths.length > 0 || store.managedRepoPaths.length > 0;
+          const missing = intent.availableRepos.filter(
+            (p) => !store.managedRepoPaths.includes(p)
+          );
+          if (missing.length > 0) {
+            await store.addReposToWorkspace(missing);
+          }
+          if (!hadAnyRepos) {
+            await useRepoStore.getState().openRepo(intent.availableRepos[0], false, true);
+          }
+        }
+      })();
+    });
   }, []);
 
   const tauriMode = isNativeBackendAvailable();

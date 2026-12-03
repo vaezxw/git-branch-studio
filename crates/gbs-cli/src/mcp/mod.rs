@@ -4,7 +4,6 @@ use gbs_core::git::analyzer;
 use gbs_core::git::executor::GitExecutor;
 use gbs_core::git::operations;
 use gbs_core::git::workbench;
-use gbs_core::git::worktree::RepoLockRegistry;
 use gbs_core::platform::{self, CreateMrRequest};
 use gbs_core::workflow::config::load_workflow_config;
 use gbs_core::workflow::rules::{check_flow_rule, classify_branch_with_remotes};
@@ -12,6 +11,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::io::{self, AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::mpsc;
 
 const PROTOCOL_VERSION_DEFAULT: &str = "2025-03-26";
 const EMBEDDED_MCP_APP_HTML: &str = include_str!(concat!(env!("OUT_DIR"), "/mcp-app.html"));
@@ -31,15 +31,14 @@ fn load_mcp_app_html() -> String {
 }
 
 pub struct McpContext {
-    pub locks: RepoLockRegistry,
-    pub data_dir: PathBuf,
+    pub rpc: crate::rpc::RpcContext,
 }
 
 impl McpContext {
     pub fn new(data_dir: PathBuf) -> Self {
+        let (out_tx, _out_rx) = tokio::sync::mpsc::unbounded_channel();
         Self {
-            locks: RepoLockRegistry::default(),
-            data_dir,
+            rpc: crate::rpc::RpcContext::new(data_dir, out_tx),
         }
     }
 }
@@ -252,7 +251,7 @@ async fn exec_execute_merge(ctx: &McpContext, args: &Value) -> Result<(String, V
     }
 
     let res = operations::execute_merge(
-        &ctx.locks,
+        &ctx.rpc.locks,
         &repo_path,
         source,
         target,
@@ -300,7 +299,7 @@ async fn exec_create_branch(ctx: &McpContext, args: &Value) -> Result<(String, V
         ));
     }
 
-    let _guard = ctx.locks.acquire_write_lock(&repo_path).await?;
+    let _guard = ctx.rpc.locks.acquire_write_lock(&repo_path).await?;
     analyzer::create_workflow_branch(&repo_path, branch_name, base_branch, checkout, push_to_remote)
         .await?;
 
@@ -393,7 +392,7 @@ async fn exec_sync_hotfix_batch(ctx: &McpContext, args: &Value) -> Result<(Strin
     }
 
     let res = operations::sync_hotfix_batch(
-        &ctx.locks,
+        &ctx.rpc.locks,
         &repo_path,
         hotfix_branch,
         &target_branches,
@@ -444,7 +443,7 @@ async fn exec_rebuild_test(ctx: &McpContext, args: &Value) -> Result<(String, Va
     }
 
     let res = operations::rebuild_integration_branch(
-        &ctx.locks,
+        &ctx.rpc.locks,
         &repo_path,
         target_branch,
         base_branch,
@@ -516,7 +515,7 @@ async fn exec_rollback_backup(ctx: &McpContext, args: &Value) -> Result<(String,
         ));
     }
 
-    let msg = operations::rollback_backup(&ctx.locks, &repo_path, backup_ref, target_branch).await?;
+    let msg = operations::rollback_backup(&ctx.rpc.locks, &repo_path, backup_ref, target_branch).await?;
     Ok((
         format!("### 回滚完成\n- {}", msg),
         json!({ "message": msg, "backupRef": backup_ref, "targetBranch": target_branch }),
@@ -537,7 +536,7 @@ async fn exec_remote_mrs(ctx: &McpContext, args: &Value) -> Result<(String, Valu
             }
         });
 
-    let res = platform::fetch_repo_merge_requests(&ctx.data_dir, remote_url.as_deref()).await?;
+    let res = platform::fetch_repo_merge_requests(&ctx.rpc.data_dir, remote_url.as_deref()).await?;
     let mut lines = vec![format!("### 远端 MR/PR 状态（开放数：{}）", res.merge_requests.len())];
     if let Some(ref w) = res.warning {
         lines.push(format!("- 提示：{}", w));
@@ -600,7 +599,7 @@ async fn exec_create_mr(ctx: &McpContext, args: &Value) -> Result<(String, Value
         ));
     }
 
-    let _guard = ctx.locks.acquire_write_lock(&repo_path).await?;
+    let _guard = ctx.rpc.locks.acquire_write_lock(&repo_path).await?;
     let remote_url = GitExecutor::run(Path::new(&repo_path), &["remote", "get-url", "origin"])
         .await
         .map_err(|e| format!("读取远端 origin 地址失败: {}", e))?;
@@ -615,7 +614,7 @@ async fn exec_create_mr(ctx: &McpContext, args: &Value) -> Result<(String, Value
     };
 
     let info =
-        platform::create_remote_mr(&ctx.data_dir, Path::new(&repo_path), remote_url.trim(), &req)
+        platform::create_remote_mr(&ctx.rpc.data_dir, Path::new(&repo_path), remote_url.trim(), &req)
             .await?;
 
     Ok((
@@ -718,6 +717,13 @@ async fn exec_ui_working_status(args: &Value) -> Result<(String, Value), String>
     ))
 }
 
+async fn exec_ui_invoke(ctx: &McpContext, args: &Value) -> Result<(String, Value), String> {
+    let cmd = required_str(args, "cmd")?;
+    let rpc_args = args.get("args").cloned().unwrap_or_else(|| json!({}));
+    let value = crate::rpc::dispatch_rpc_method(&ctx.rpc, cmd, rpc_args).await?;
+    Ok(("ok".to_string(), json!({ "ok": true, "result": value })))
+}
+
 async fn dispatch_tool(ctx: &McpContext, name: &str, args: &Value) -> Value {
     let result = match name {
         "gbs_open_workbench" => exec_open_workbench(args).await,
@@ -735,6 +741,7 @@ async fn dispatch_tool(ctx: &McpContext, name: &str, args: &Value) -> Value {
         "gbs_create_mr" => exec_create_mr(ctx, args).await,
         "gbs_ui_scan_repos" => exec_ui_scan_repos(args).await,
         "gbs_ui_working_status" => exec_ui_working_status(args).await,
+        "gbs_ui_invoke" => exec_ui_invoke(ctx, args).await,
         other => Err(format!("未知的工具名称：{}", other)),
     };
 
@@ -870,12 +877,26 @@ pub async fn handle_json_rpc(ctx: &McpContext, raw: &str) -> Option<Value> {
     Some(resp)
 }
 
-/// 启动标准 stdio MCP Server 循环（严格隔离 stdout 专用于 JSON-RPC 帧）
+/// 启动并发标准 stdio MCP Server 循环（严格隔离 stdout 专用于 JSON-RPC 帧）
 pub async fn run_stdio_server(data_dir: PathBuf) -> Result<(), String> {
     let ctx = Arc::new(McpContext::new(data_dir));
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Value>();
+
+    let writer_handle = tokio::spawn(async move {
+        let mut stdout = io::stdout();
+        while let Some(resp) = out_rx.recv().await {
+            if let Ok(mut payload) = serde_json::to_string(&resp) {
+                payload.push('\n');
+                if stdout.write_all(payload.as_bytes()).await.is_err() {
+                    break;
+                }
+                let _ = stdout.flush().await;
+            }
+        }
+    });
+
     let stdin = io::stdin();
     let mut reader = BufReader::new(stdin).lines();
-    let mut stdout = io::stdout();
 
     while let Some(line) = reader
         .next_line()
@@ -886,20 +907,17 @@ pub async fn run_stdio_server(data_dir: PathBuf) -> Result<(), String> {
         if trimmed.is_empty() {
             continue;
         }
-        if let Some(resp) = handle_json_rpc(&ctx, trimmed).await {
-            let mut payload = serde_json::to_string(&resp)
-                .map_err(|e| format!("序列化 MCP 响应失败: {}", e))?;
-            payload.push('\n');
-            stdout
-                .write_all(payload.as_bytes())
-                .await
-                .map_err(|e| format!("写入 stdout 失败: {}", e))?;
-            stdout
-                .flush()
-                .await
-                .map_err(|e| format!("刷新 stdout 失败: {}", e))?;
-        }
+        let line_owned = trimmed.to_string();
+        let ctx_clone = Arc::clone(&ctx);
+        let tx_clone = out_tx.clone();
+        tokio::spawn(async move {
+            if let Some(resp) = handle_json_rpc(&ctx_clone, &line_owned).await {
+                let _ = tx_clone.send(resp);
+            }
+        });
     }
 
+    drop(out_tx);
+    let _ = writer_handle.await;
     Ok(())
 }

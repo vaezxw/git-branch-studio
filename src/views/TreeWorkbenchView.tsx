@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { safeStorage } from "../api/storage";
 import { CommitGraphPanel } from "../components/CommitGraphPanel";
 import { DiffViewer } from "../components/DiffViewer";
 import {
@@ -61,7 +62,7 @@ function clamp(val: number, min: number, max: number): number {
 
 function loadPanelSizes(): PanelSizes {
   try {
-    const raw = localStorage.getItem(LAYOUT_SIZES_KEY);
+    const raw = safeStorage.getItem(LAYOUT_SIZES_KEY);
     if (!raw) return DEFAULT_SIZES;
     const parsed = JSON.parse(raw) as Partial<PanelSizes>;
     return {
@@ -221,7 +222,7 @@ export function TreeWorkbenchView() {
       document.body.style.userSelect = "";
       setDraggingKey(null);
       try {
-        localStorage.setItem(LAYOUT_SIZES_KEY, JSON.stringify(sizesRef.current));
+        safeStorage.setItem(LAYOUT_SIZES_KEY, JSON.stringify(sizesRef.current));
       } catch {
         // 忽略存储异常
       }

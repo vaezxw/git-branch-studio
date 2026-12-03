@@ -118,12 +118,12 @@ async fn test_mcp_end_to_end_workflow() {
     let notif = handle_json_rpc(&ctx, r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).await;
     assert!(notif.is_none(), "通知不应产生 JSON-RPC 响应");
 
-    // 2. tools/list 应包含 15 个工具（13 模型可见 + 2 App-only）
+    // 2. tools/list 应包含 16 个工具（13 模型可见 + 3 App-only）
     let list_resp = handle_json_rpc(&ctx, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
         .await
         .unwrap();
     let tools = list_resp["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 15);
+    assert_eq!(tools.len(), 16);
 
     // 2.1 验证 resources/list 与 resources/read（MCP Apps SEP-1865）
     let res_list = handle_json_rpc(&ctx, r#"{"jsonrpc":"2.0","id":201,"method":"resources/list"}"#)
@@ -248,6 +248,50 @@ async fn test_mcp_end_to_end_workflow() {
     .await
     .expect("RPC open_repository 应成功");
     assert_eq!(rpc_snap["currentBranch"], "main");
+
+    // 11. 验证 App-only gbs_ui_invoke 透传 open_repository 与 ui-storage 读写
+    let ui_open = call_tool(
+        &ctx,
+        10,
+        "gbs_ui_invoke",
+        json!({
+            "cmd": "open_repository",
+            "args": { "repoPath": repo_str }
+        }),
+    )
+    .await;
+    assert_eq!(ui_open["isError"], false);
+    assert_eq!(ui_open["structuredContent"]["ok"], true);
+    assert_eq!(ui_open["structuredContent"]["result"]["currentBranch"], "main");
+
+    let ui_set = call_tool(
+        &ctx,
+        11,
+        "gbs_ui_invoke",
+        json!({
+            "cmd": "set_ui_storage",
+            "args": { "key": "git-branch-studio:test-key", "value": "hello-mcp-ui" }
+        }),
+    )
+    .await;
+    assert_eq!(ui_set["isError"], false);
+    assert_eq!(ui_set["structuredContent"]["result"], true);
+
+    let ui_get = call_tool(
+        &ctx,
+        12,
+        "gbs_ui_invoke",
+        json!({
+            "cmd": "get_ui_storage",
+            "args": {}
+        }),
+    )
+    .await;
+    assert_eq!(ui_get["isError"], false);
+    assert_eq!(
+        ui_get["structuredContent"]["result"]["git-branch-studio:test-key"],
+        "hello-mcp-ui"
+    );
 }
 
 #[test]

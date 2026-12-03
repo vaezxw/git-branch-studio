@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { safeStorage } from "../api/storage";
 
 export type ThemeMode = "light" | "dark" | "system" | "liquid-glass";
 export type ResolvedTheme = "light" | "dark" | "liquid-glass";
@@ -81,7 +82,7 @@ export function resolveThemeMode(mode: ThemeMode): ResolvedTheme {
 
 function loadPrefs(): StoredThemePrefs {
   try {
-    const raw = localStorage.getItem(THEME_STORAGE_KEY);
+    const raw = safeStorage.getItem(THEME_STORAGE_KEY);
     if (!raw) return { mode: "dark", accentHex: "#06B6D4" };
     const parsed = JSON.parse(raw) as Partial<StoredThemePrefs>;
     const validModes: ThemeMode[] = ["light", "dark", "system", "liquid-glass"];
@@ -97,7 +98,7 @@ function loadPrefs(): StoredThemePrefs {
 
 function savePrefs(prefs: StoredThemePrefs) {
   try {
-    localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(prefs));
+    safeStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(prefs));
   } catch {
     // 忽略持久化受限场景
   }
@@ -196,6 +197,7 @@ interface ThemeState {
   setAccentHex: (hex: string) => void;
   resetTheme: () => void;
   syncWithSystem: () => void;
+  reloadFromStorage: () => void;
 }
 
 const initialPrefs = loadPrefs();
@@ -236,6 +238,15 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
     if (mode !== "system") return;
     const resolvedTheme = applyThemeToDocument(mode, accentHex);
     set({ resolvedTheme });
+  },
+
+  reloadFromStorage: () => {
+    const prefs = loadPrefs();
+    const resolvedTheme =
+      typeof document !== "undefined"
+        ? applyThemeToDocument(prefs.mode, prefs.accentHex)
+        : "dark";
+    set({ ...prefs, resolvedTheme });
   },
 }));
 

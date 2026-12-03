@@ -19,6 +19,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: "0.3.8",
+    date: "2026-12-03",
+    title: "Antigravity 插件升级完整工作台 & 插件界面内一键在线热更新",
+    notes: `### 本版重点升级
+- **三端 100% 同源完整工作台**：Antigravity 原生 MCP Apps 面板全面升级为与桌面端、Cursor 扩展一致的完整工作台，支持多仓总览、DAG 提交图谱、工作区提交与 Diff、分支泳道、Hotfix 追踪、客户矩阵、原生文件夹选择器及跨重启状态持久化。
+- **插件界面内手动一键在线更新**：Antigravity 插件与 Cursor 扩展工作台顶栏版本按钮直接支持零限流检查 GitHub Releases 新版并一键下载热替换引擎，自动同步刷新本地多 AI 平台插件。`,
+  },
+  {
     version: "0.3.7",
     date: "2026-12-03",
     title: "扩展市场品牌图标补齐与多 AI 平台插件文档完善",

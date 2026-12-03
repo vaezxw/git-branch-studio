@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { safeStorage } from "../api/storage";
 import * as api from "../api/tauri";
 import { useGitOpModalStore } from "../components/GitOperationModal";
 import {
@@ -105,7 +106,7 @@ const refreshedSummariesInSession = new Set<string>();
 
 function loadJsonArray<T>(key: string): T[] {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = safeStorage.getItem(key);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as T[]) : [];
@@ -116,7 +117,7 @@ function loadJsonArray<T>(key: string): T[] {
 
 function loadJsonRecord<T>(key: string): Record<string, T> {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = safeStorage.getItem(key);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
@@ -168,7 +169,7 @@ function summaryFromSnapshot(
 
 function loadStringItem(key: string): string | null {
   try {
-    return localStorage.getItem(key);
+    return safeStorage.getItem(key);
   } catch {
     return null;
   }
@@ -176,7 +177,7 @@ function loadStringItem(key: string): string | null {
 
 function saveJsonItem(key: string, value: unknown) {
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    safeStorage.setItem(key, JSON.stringify(value));
   } catch {
     // 忽略存储异常
   }
@@ -184,8 +185,8 @@ function saveJsonItem(key: string, value: unknown) {
 
 function saveStringItem(key: string, value: string | null) {
   try {
-    if (value === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, value);
+    if (value === null) safeStorage.removeItem(key);
+    else safeStorage.setItem(key, value);
   } catch {
     // 忽略存储异常
   }
@@ -420,6 +421,7 @@ interface RepoState {
   mrWarning: string | null;
 
   /* ---- 多仓生命周期与工作区动作 ---- */
+  reloadFromStorage: () => void;
   restoreWorkspace: () => Promise<void>;
   openHome: () => void;
   openOverview: () => void;
@@ -629,6 +631,31 @@ export const useRepoStore = create<RepoState>((set, get) => {
     backupsModalOpen: false,
 
     ...projectSessionToTop(null),
+
+    reloadFromStorage: () => {
+      const nextRecent = loadJsonArray<string>(RECENT_REPOS_KEY);
+      const nextOpened = loadJsonArray<string>(OPENED_REPOS_KEY);
+      const nextManaged = Array.from(
+        new Set([
+          ...loadJsonArray<string>(MANAGED_REPOS_KEY),
+          ...nextOpened,
+          ...nextRecent,
+        ])
+      );
+      const nextGroups = loadJsonArray<RepoGroup>(REPO_GROUPS_KEY);
+      const nextSummaries = loadJsonRecord<RepoSummaryItem>(REPO_SUMMARIES_KEY);
+      const nextActive = loadStringItem(ACTIVE_REPO_KEY);
+
+      set({
+        recentRepos: nextRecent,
+        openedRepoPaths: nextOpened,
+        managedRepoPaths: nextManaged,
+        repoGroups: nextGroups,
+        repoSummaries: nextSummaries,
+        activeRepoPath: nextActive,
+        restoredOnBoot: false,
+      });
+    },
 
     restoreWorkspace: async () => {
       if (get().restoredOnBoot) return;
@@ -1037,7 +1064,7 @@ export const useRepoStore = create<RepoState>((set, get) => {
       ];
       try {
         for (const k of keysToClear) {
-          localStorage.removeItem(k);
+          safeStorage.removeItem(k);
         }
       } catch {
         // 忽略清理异常

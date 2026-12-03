@@ -2,7 +2,7 @@ use serde_json::{json, Value};
 
 pub const WORKBENCH_APP_URI: &str = "ui://git-branch-studio/workbench.html";
 
-/// MCP 工具注册元信息（13 个模型可见治理工具 + 2 个 App-only UI 内部工具）
+/// MCP 工具注册元信息（13 个模型可见治理工具 + 3 个 App-only UI 内部工具）
 pub fn list_tool_definitions() -> Value {
     json!([
         {
@@ -241,6 +241,23 @@ pub fn list_tool_definitions() -> Value {
                 "properties": {
                     "repoPath": { "type": "string", "description": "本地 Git 仓库根目录" }
                 }
+            },
+            "_meta": {
+                "ui": {
+                    "visibility": ["app"]
+                }
+            }
+        },
+        {
+            "name": "gbs_ui_invoke",
+            "description": "（仅供嵌入式 UI 调用）透传调用 Git Branch Studio 完整工作台本地 RPC 接口。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "cmd": { "type": "string", "description": "RPC 方法名" },
+                    "args": { "type": "object", "description": "RPC 方法参数对象（可选）" }
+                },
+                "required": ["cmd"]
             },
             "_meta": {
                 "ui": {

@@ -1,8 +1,29 @@
 use crate::setup::{self, SetupOptions};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginUpdateCheckResult {
+    pub current_version: String,
+    pub latest_version: String,
+    pub has_update: bool,
+    pub asset_name: String,
+    pub asset_size: u64,
+    pub release_url: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginUpgradeExecuteResult {
+    pub previous_version: String,
+    pub new_version: String,
+    pub upgraded: bool,
+    pub synced_plugins: bool,
+    pub message: String,
+}
 
 const GITHUB_PLUGINS_MANIFEST_URL: &str =
     "https://github.com/vaezxw/git-branch-studio/releases/latest/download/plugins.json";
@@ -194,31 +215,9 @@ pub async fn fetch_latest_release() -> Result<PluginReleaseManifest, String> {
     })
 }
 
-pub async fn run_upgrade(check_only: bool, force: bool, sync_plugins: bool) -> Result<(), String> {
-    let current = env!("CARGO_PKG_VERSION");
-    println!("当前 gbs 版本：v{}", current);
-    println!("正在从 GitHub Releases 检查最新版本...");
-
-    let release = fetch_latest_release().await?;
-    let newer = is_newer_version(&release.tag, current);
-    let release_page = if release.release_url.is_empty() {
-        format!(
-            "https://github.com/vaezxw/git-branch-studio/releases/tag/{}",
-            release.tag
-        )
-    } else {
-        release.release_url.clone()
-    };
-
-    println!("远端最新版本：{}（{}）", release.tag, release_page);
-
-    if !newer && !force {
-        println!("[OK] 当前已是最新版本，无需升级。");
-        return Ok(());
-    }
-
+fn resolve_asset_for_release(release: &PluginReleaseManifest) -> PluginManifestAsset {
     let expected_asset = current_platform_asset_name();
-    let asset = release
+    release
         .assets
         .get(expected_asset)
         .cloned()
@@ -229,23 +228,24 @@ pub async fn run_upgrade(check_only: bool, force: bool, sync_plugins: bool) -> R
                 release.tag, expected_asset
             ),
             size: 0,
-        });
+        })
+}
 
-    if check_only {
-        let size_note = if asset.size > 0 {
-            format!("（{:.2} MB）", asset.size as f64 / (1024.0 * 1024.0))
-        } else {
-            String::new()
-        };
-        println!(
-            "[NEW] 发现可升级版本 {}，匹配资产 `{}`{}。运行 `gbs upgrade` 即可一键完成更新。",
-            release.tag, asset.name, size_note
-        );
-        return Ok(());
+fn resolve_release_page(release: &PluginReleaseManifest) -> String {
+    if release.release_url.is_empty() {
+        format!(
+            "https://github.com/vaezxw/git-branch-studio/releases/tag/{}",
+            release.tag
+        )
+    } else {
+        release.release_url.clone()
     }
+}
 
-    println!("正在下载 {} ...", asset.name);
-
+async fn download_and_replace_current_exe(
+    current: &str,
+    asset: &PluginManifestAsset,
+) -> Result<PathBuf, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(120))
         .user_agent(format!("git-branch-studio-cli/{}", current))
@@ -279,30 +279,144 @@ pub async fn run_upgrade(check_only: bool, force: bool, sync_plugins: bool) -> R
     std::fs::write(&tmp_path, &bytes)
         .map_err(|e| format!("写入临时更新包 `{}` 失败: {}", tmp_path.display(), e))?;
 
-    let current_exe = std::env::current_exe()
-        .map_err(|e| format!("获取当前程序路径失败: {}", e))?;
+    let current_exe =
+        std::env::current_exe().map_err(|e| format!("获取当前程序路径失败: {}", e))?;
     let replace_res = replace_executable_safe(&tmp_path, &current_exe);
     let _ = std::fs::remove_file(&tmp_path);
     replace_res?;
 
+    Ok(current_exe)
+}
+
+fn sync_plugins_silently(current_exe: &Path) -> bool {
+    let mut cmd = std::process::Command::new(current_exe);
+    cmd.arg("setup");
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    match cmd.output() {
+        Ok(out) if out.status.success() => true,
+        _ => setup::run_setup(&SetupOptions {
+            platforms: None,
+            repo_path: None,
+            dry_run: false,
+            register_protocol: false,
+        })
+        .is_ok(),
+    }
+}
+
+/// 仅供 MCP/RPC UI 调用：静默检查远端插件与引擎最新版本（绝不输出到 stdout）
+pub async fn check_update_structured() -> Result<PluginUpdateCheckResult, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let release = fetch_latest_release().await?;
+    let has_update = is_newer_version(&release.tag, &current);
+    let latest_version = release.tag.trim().trim_start_matches('v').to_string();
+    let asset = resolve_asset_for_release(&release);
+    let release_url = resolve_release_page(&release);
+
+    Ok(PluginUpdateCheckResult {
+        current_version: current,
+        latest_version,
+        has_update,
+        asset_name: asset.name,
+        asset_size: asset.size,
+        release_url,
+    })
+}
+
+/// 仅供 MCP/RPC UI 调用：静默下载并热替换引擎及刷新本机插件（绝不污染 stdout）
+pub async fn execute_upgrade_structured(
+    force: bool,
+    sync_plugins: bool,
+) -> Result<PluginUpgradeExecuteResult, String> {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let release = fetch_latest_release().await?;
+    let has_update = is_newer_version(&release.tag, &current);
+    let latest_version = release.tag.trim().trim_start_matches('v').to_string();
+
+    if !has_update && !force {
+        return Ok(PluginUpgradeExecuteResult {
+            previous_version: current.clone(),
+            new_version: latest_version,
+            upgraded: false,
+            synced_plugins: false,
+            message: format!("当前已是最新版本 v{}，无需升级。", current),
+        });
+    }
+
+    let asset = resolve_asset_for_release(&release);
+    let current_exe = download_and_replace_current_exe(&current, &asset).await?;
+    let synced = if sync_plugins {
+        sync_plugins_silently(&current_exe)
+    } else {
+        false
+    };
+
+    let message = if synced {
+        format!(
+            "已将插件引擎从 v{} 升级至 v{}，并同步刷新本地 AI 插件配置。请刷新 MCP 服务或重载窗口使其生效。",
+            current, latest_version
+        )
+    } else {
+        format!(
+            "已将插件引擎从 v{} 升级至 v{}。请刷新 MCP 服务或重载窗口使其生效。",
+            current, latest_version
+        )
+    };
+
+    Ok(PluginUpgradeExecuteResult {
+        previous_version: current,
+        new_version: latest_version,
+        upgraded: true,
+        synced_plugins: synced,
+        message,
+    })
+}
+
+pub async fn run_upgrade(check_only: bool, force: bool, sync_plugins: bool) -> Result<(), String> {
+    let current = env!("CARGO_PKG_VERSION");
+    println!("当前 gbs 版本：v{}", current);
+    println!("正在从 GitHub Releases 检查最新版本...");
+
+    let release = fetch_latest_release().await?;
+    let newer = is_newer_version(&release.tag, current);
+    let release_page = resolve_release_page(&release);
+
+    println!("远端最新版本：{}（{}）", release.tag, release_page);
+
+    if !newer && !force {
+        println!("[OK] 当前已是最新版本，无需升级。");
+        return Ok(());
+    }
+
+    let asset = resolve_asset_for_release(&release);
+
+    if check_only {
+        let size_note = if asset.size > 0 {
+            format!("（{:.2} MB）", asset.size as f64 / (1024.0 * 1024.0))
+        } else {
+            String::new()
+        };
+        println!(
+            "[NEW] 发现可升级版本 {}，匹配资产 `{}`{}。运行 `gbs upgrade` 即可一键完成更新。",
+            release.tag, asset.name, size_note
+        );
+        return Ok(());
+    }
+
+    println!("正在下载 {} ...", asset.name);
+
+    let current_exe = download_and_replace_current_exe(current, &asset).await?;
+
     println!("[OK] 已将 `{}` 更新至 {}", current_exe.display(), release.tag);
 
     if sync_plugins {
-        let status = std::process::Command::new(&current_exe)
-            .arg("setup")
-            .status();
-        match status {
-            Ok(s) if s.success() => {
-                println!("[OK] 已同步更新本机已接入 AI 平台的插件配置与内置引擎。");
-            }
-            _ => {
-                let _ = setup::run_setup(&SetupOptions {
-                    platforms: None,
-                    repo_path: None,
-                    dry_run: false,
-                    register_protocol: false,
-                });
-            }
+        if sync_plugins_silently(&current_exe) {
+            println!("[OK] 已同步更新本机已接入 AI 平台的插件配置与内置引擎。");
         }
     }
 

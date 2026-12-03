@@ -13,7 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { useState } from "react";
-import { openExternalUrl } from "../api/tauri";
+import { isTauriRuntime, openExternalUrl } from "../api/tauri";
 import {
   getChangelogForVersion,
   getOlderChangelogs,
@@ -44,12 +44,15 @@ export function UpdateModal() {
     downloadedBytes,
     totalBytes,
     errorMessage,
+    pluginUpgradeMessage,
     closeModal,
     checkForUpdates,
     installUpdate,
   } = useUpdateStore();
 
   if (!modalOpen) return null;
+
+  const tauriMode = isTauriRuntime();
 
   const isBusy = status === "checking" || status === "downloading";
   const hasAvailableUpdate =
@@ -146,7 +149,9 @@ export function UpdateModal() {
                   )}
                 </div>
                 <p className="text-[11px] text-slate-300 leading-relaxed">
-                  更新过程会校验 Ed25519 数字签名，完成后自动替换安装并保留你的本地仓库列表、分组与主题偏好设置。
+                  {tauriMode
+                    ? "更新过程会校验 Ed25519 数字签名，完成后自动替换安装并保留你的本地仓库列表、分组与主题偏好设置。"
+                    : "将从 GitHub Releases 在线下载新版引擎并热替换当前本地插件，保留你的仓库列表、分组与主题偏好设置。"}
                 </p>
               </div>
 
@@ -171,7 +176,11 @@ export function UpdateModal() {
                   <div className="flex items-center justify-between text-[11px] text-slate-300">
                     <span className="flex items-center gap-1.5">
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
-                      <span>正在下载并校验更新包...</span>
+                      <span>
+                        {tauriMode
+                          ? "正在下载并校验更新包..."
+                          : "正在下载新版引擎并同步刷新本地插件..."}
+                      </span>
                     </span>
                     <span className="font-mono-code">
                       {totalBytes > 0
@@ -193,7 +202,12 @@ export function UpdateModal() {
               {status === "ready" && (
                 <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-emerald-200 flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>安装完成，正在重启应用到最新版本...</span>
+                  <span>
+                    {tauriMode
+                      ? "安装完成，正在重启应用到最新版本..."
+                      : pluginUpgradeMessage ||
+                        "已升级至最新版并同步本地插件！请刷新 MCP 服务或重载窗口使新版界面生效。"}
+                  </span>
                 </div>
               )}
             </div>
@@ -289,19 +303,21 @@ export function UpdateModal() {
               <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
               <span>GitHub Releases</span>
             </button>
-            <button
-              type="button"
-              disabled={status === "downloading"}
-              onClick={() => {
-                closeModal();
-                useUninstallModalStore.getState().openModal();
-              }}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#161D2B] hover:bg-rose-500/15 border border-[#263147] hover:border-rose-500/40 text-slate-400 hover:text-rose-300 cursor-pointer disabled:opacity-40"
-              title="卸载客户端或清理本地配置缓存"
-            >
-              <PackageX className="w-3.5 h-3.5" />
-              <span>卸载客户端</span>
-            </button>
+            {tauriMode && (
+              <button
+                type="button"
+                disabled={status === "downloading"}
+                onClick={() => {
+                  closeModal();
+                  useUninstallModalStore.getState().openModal();
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#161D2B] hover:bg-rose-500/15 border border-[#263147] hover:border-rose-500/40 text-slate-400 hover:text-rose-300 cursor-pointer disabled:opacity-40"
+                title="卸载客户端或清理本地配置缓存"
+              >
+                <PackageX className="w-3.5 h-3.5" />
+                <span>卸载客户端</span>
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-2">

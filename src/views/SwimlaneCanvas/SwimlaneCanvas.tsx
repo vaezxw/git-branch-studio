@@ -22,6 +22,7 @@ import {
   Search,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { safeStorage } from "../../api/storage";
 import { useRepoStore } from "../../stores/useRepoStore";
 import { useThemeStore } from "../../stores/useThemeStore";
 import type { BranchInfo, MergeRequestInfo } from "../../types/git";
@@ -37,7 +38,7 @@ interface CanvasLayoutPrefs {
 
 function loadLayoutPrefs(): CanvasLayoutPrefs {
   try {
-    const raw = localStorage.getItem(LAYOUT_PREFS_KEY);
+    const raw = safeStorage.getItem(LAYOUT_PREFS_KEY);
     if (!raw) return { colsPerRow: 4, hideEmptyLanes: false };
     const parsed = JSON.parse(raw) as Partial<CanvasLayoutPrefs>;
     return {
@@ -166,7 +167,7 @@ function SwimlaneFlowInner() {
     setPrefs((prev) => {
       const next = { ...prev, ...patch };
       try {
-        localStorage.setItem(LAYOUT_PREFS_KEY, JSON.stringify(next));
+        safeStorage.setItem(LAYOUT_PREFS_KEY, JSON.stringify(next));
       } catch {
         // 忽略存储异常
       }

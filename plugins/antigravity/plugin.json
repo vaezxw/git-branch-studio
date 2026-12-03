@@ -1,7 +1,7 @@
 {
   "name": "git-branch-studio",
   "displayName": "Git Branch Studio",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "description": "面向研发流程的 Git 分支治理 MCP 插件：提供分支流向规范拦截、无感冲突预检、隔离 Worktree 合并、test 重组、Hotfix 漏合追踪与自动快照回滚。",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

@@ -18,6 +18,7 @@ pub struct RpcContext {
     pub watcher: RepoWatcherState,
     pub data_dir: PathBuf,
     pub out_tx: mpsc::UnboundedSender<Value>,
+    pub ui_storage_lock: tokio::sync::Mutex<()>,
 }
 
 impl RpcContext {
@@ -27,6 +28,7 @@ impl RpcContext {
             watcher: RepoWatcherState::default(),
             data_dir,
             out_tx,
+            ui_storage_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -679,9 +681,224 @@ pub async fn dispatch_rpc_method(ctx: &RpcContext, method: &str, params: Value) 
             let p: P = parse_params(params)?;
             to_json(analyzer::get_repo_summaries(p.repo_paths).await)
         }
+        "pick_directory" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                title: Option<String>,
+            }
+            let p: P = parse_params(params)?;
+            let title = p.title.unwrap_or_else(|| "选择目录".to_string());
+            pick_directory_native(title).await
+        }
+        "open_external_url" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                url: String,
+            }
+            let p: P = parse_params(params)?;
+            open_external_url_native(&p.url)?;
+            Ok(Value::Null)
+        }
+        "get_ui_storage" => {
+            let _guard = ctx.ui_storage_lock.lock().await;
+            let map = read_ui_storage_map(&ctx.data_dir)?;
+            Ok(Value::Object(map))
+        }
+        "set_ui_storage" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                key: String,
+                value: Option<String>,
+            }
+            let p: P = parse_params(params)?;
+            let _guard = ctx.ui_storage_lock.lock().await;
+            let mut map = read_ui_storage_map(&ctx.data_dir)?;
+            match p.value {
+                Some(v) => {
+                    map.insert(p.key, Value::String(v));
+                }
+                None => {
+                    map.remove(&p.key);
+                }
+            }
+            write_ui_storage_map(&ctx.data_dir, &map)?;
+            Ok(json!(true))
+        }
+        "check_plugin_update" => {
+            to_json(crate::upgrade::check_update_structured().await?)
+        }
+        "execute_plugin_upgrade" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                force: Option<bool>,
+                sync_plugins: Option<bool>,
+            }
+            let p: P = parse_params(params)?;
+            to_json(
+                crate::upgrade::execute_upgrade_structured(
+                    p.force.unwrap_or(false),
+                    p.sync_plugins.unwrap_or(true),
+                )
+                .await?,
+            )
+        }
         "ping" => Ok(json!({ "ok": true, "version": env!("CARGO_PKG_VERSION") })),
         other => Err(format!("未知 RPC 命令: {}", other)),
     }
+}
+
+fn ui_storage_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("ui-storage.json")
+}
+
+fn read_ui_storage_map(data_dir: &Path) -> Result<serde_json::Map<String, Value>, String> {
+    let path = ui_storage_path(data_dir);
+    if !path.exists() {
+        return Ok(serde_json::Map::new());
+    }
+    let raw = std::fs::read_to_string(&path)
+        .map_err(|e| format!("读取 UI 持久存储失败: {}", e))?;
+    if raw.trim().is_empty() {
+        return Ok(serde_json::Map::new());
+    }
+    match serde_json::from_str::<Value>(&raw) {
+        Ok(Value::Object(map)) => Ok(map),
+        _ => Ok(serde_json::Map::new()),
+    }
+}
+
+fn write_ui_storage_map(
+    data_dir: &Path,
+    map: &serde_json::Map<String, Value>,
+) -> Result<(), String> {
+    std::fs::create_dir_all(data_dir)
+        .map_err(|e| format!("创建数据目录失败: {}", e))?;
+    let path = ui_storage_path(data_dir);
+    let content = serde_json::to_string_pretty(&Value::Object(map.clone()))
+        .map_err(|e| format!("序列化 UI 持久存储失败: {}", e))?;
+    std::fs::write(&path, content)
+        .map_err(|e| format!("写入 UI 持久存储失败: {}", e))
+}
+
+fn open_external_url_native(url: &str) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return Err("仅支持打开 http:// 或 https:// 外链".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", trimmed])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("打开浏览器失败: {}", e))?;
+        return Ok(());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("打开浏览器失败: {}", e))?;
+        return Ok(());
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("打开浏览器失败: {}", e))?;
+        return Ok(());
+    }
+}
+
+async fn pick_directory_native(title: String) -> Result<Value, String> {
+    tokio::task::spawn_blocking(move || {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let escaped = title.replace('\'', "''");
+            let script = format!(
+                "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+                 Add-Type -AssemblyName System.Windows.Forms; \
+                 $owner = New-Object System.Windows.Forms.Form; \
+                 $owner.TopMost = $true; \
+                 $owner.ShowInTaskbar = $false; \
+                 $dlg = New-Object System.Windows.Forms.FolderBrowserDialog; \
+                 $dlg.Description = '{}'; \
+                 $dlg.ShowNewFolderButton = $true; \
+                 if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output $dlg.SelectedPath }}; \
+                 $owner.Dispose()",
+                escaped
+            );
+            let output = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-STA", "-Command", &script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("唤起目录选择器失败: {}", e))?;
+            if !output.status.success() {
+                let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                if err.is_empty() {
+                    return Ok(Value::Null);
+                }
+                return Err(format!("目录选择器执行失败: {}", err));
+            }
+            let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if selected.is_empty() {
+                Ok(Value::Null)
+            } else {
+                Ok(Value::String(selected))
+            }
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            let escaped = title.replace('\\', "\\\\").replace('"', "\\\"");
+            let script = format!("POSIX path of (choose folder with prompt \"{}\")", escaped);
+            let output = std::process::Command::new("osascript")
+                .args(["-e", &script])
+                .output()
+                .map_err(|e| format!("唤起目录选择器失败: {}", e))?;
+            if !output.status.success() {
+                return Ok(Value::Null);
+            }
+            let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if selected.is_empty() {
+                Ok(Value::Null)
+            } else {
+                Ok(Value::String(selected.trim_end_matches('/').to_string()))
+            }
+        }
+
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let output = std::process::Command::new("zenity")
+                .args(["--file-selection", "--directory", &format!("--title={}", title)])
+                .output()
+                .map_err(|e| format!("唤起目录选择器失败（请确认已安装 zenity）: {}", e))?;
+            if !output.status.success() {
+                return Ok(Value::Null);
+            }
+            let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if selected.is_empty() {
+                Ok(Value::Null)
+            } else {
+                Ok(Value::String(selected))
+            }
+        }
+    })
+    .await
+    .map_err(|e| format!("目录选择任务异常中断: {}", e))?
 }
 
 /// 启动并发 JSON-RPC 2.0 over stdio 守护服务（供 VS Code / Cursor 扩展使用）

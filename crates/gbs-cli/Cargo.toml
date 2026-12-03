@@ -1,6 +1,6 @@
 [package]
 name = "gbs-cli"
-version = "0.3.7"
+version = "0.3.8"
 description = "Git Branch Studio 原生 CLI 与 MCP Server（支持 Cursor / Codex / Antigravity / WorkBuddy）"
 authors = ["Git Branch Studio"]
 edition = "2021"

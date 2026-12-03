@@ -24,6 +24,29 @@ function getVsCodeApi(): VsCodeApi | null {
   return null;
 }
 
+export interface McpAppRepoIntent {
+  repoPath?: string;
+  availableRepos?: string[];
+  tab?: string;
+}
+
+export interface McpAppBridge {
+  invoke: <T>(cmd: string, args: Record<string, unknown>) => Promise<T>;
+  pickFolder: (title: string) => Promise<string | null>;
+  openExternalUrl: (url: string) => Promise<void>;
+  subscribeRepoIntent: (handler: (intent: McpAppRepoIntent) => void) => () => void;
+}
+
+let mcpAppBridge: McpAppBridge | null = null;
+
+export function registerMcpAppBridge(bridge: McpAppBridge): void {
+  mcpAppBridge = bridge;
+}
+
+export function isMcpAppRuntime(): boolean {
+  return mcpAppBridge !== null;
+}
+
 export function isTauriRuntime(): boolean {
   return (
     typeof window !== "undefined" &&
@@ -37,7 +60,7 @@ export function isVscodeWebviewRuntime(): boolean {
 }
 
 export function isNativeBackendAvailable(): boolean {
-  return isTauriRuntime() || isVscodeWebviewRuntime();
+  return isTauriRuntime() || isVscodeWebviewRuntime() || isMcpAppRuntime();
 }
 
 let nextRpcId = 1;
@@ -124,6 +147,9 @@ export async function transportInvoke<T>(
   if (isVscodeWebviewRuntime()) {
     return sendVscodeBridgeRequest<T>("gbs:invoke", { cmd, args });
   }
+  if (mcpAppBridge) {
+    return mcpAppBridge.invoke<T>(cmd, args);
+  }
   throw new Error("当前在纯浏览器预览环境，无法调用本地 Git 后端。");
 }
 
@@ -165,6 +191,9 @@ export async function transportPickFolder(title: string): Promise<string | null>
   if (isVscodeWebviewRuntime()) {
     return sendVscodeBridgeRequest<string | null>("gbs:pickFolder", { title });
   }
+  if (mcpAppBridge) {
+    return mcpAppBridge.pickFolder(title);
+  }
   throw new Error("当前在纯浏览器预览环境，无法调用本地目录选择器，请使用桌面端、IDE 插件或下方演示模式。");
 }
 
@@ -176,7 +205,18 @@ export async function transportOpenExternalUrl(url: string): Promise<void> {
     await sendVscodeBridgeRequest<void>("gbs:openExternalUrl", { url });
     return;
   }
+  if (mcpAppBridge) {
+    await mcpAppBridge.openExternalUrl(url);
+    return;
+  }
   window.open(url, "_blank", "noopener,noreferrer");
+}
+
+export function subscribeMcpRepoIntent(
+  handler: (intent: McpAppRepoIntent) => void
+): () => void {
+  if (!mcpAppBridge) return () => {};
+  return mcpAppBridge.subscribeRepoIntent(handler);
 }
 
 export function notifyWebviewReady(): void {

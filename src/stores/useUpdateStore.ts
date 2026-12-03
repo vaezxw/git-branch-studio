@@ -2,7 +2,12 @@ import { getVersion } from "@tauri-apps/api/app";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { create } from "zustand";
-import { isTauriRuntime } from "../api/tauri";
+import {
+  checkPluginUpdate,
+  executePluginUpgrade,
+  isNativeBackendAvailable,
+  isTauriRuntime,
+} from "../api/tauri";
 import { APP_RELEASES_URL, APP_VERSION } from "../data/changelog";
 
 export type UpdateStatus =
@@ -25,6 +30,7 @@ interface UpdateState {
   downloadedBytes: number;
   totalBytes: number;
   errorMessage: string | null;
+  pluginUpgradeMessage: string | null;
   lastCheckedAt: number | null;
 
   initVersion: () => Promise<void>;
@@ -47,10 +53,14 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
   downloadedBytes: 0,
   totalBytes: 0,
   errorMessage: null,
+  pluginUpgradeMessage: null,
   lastCheckedAt: null,
 
   initVersion: async () => {
-    if (!isTauriRuntime()) return;
+    if (!isTauriRuntime()) {
+      set({ currentVersion: APP_VERSION });
+      return;
+    }
     try {
       const ver = await getVersion();
       if (ver) {
@@ -71,13 +81,14 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
   checkForUpdates: async (silent = false) => {
     if (get().status === "checking" || get().status === "downloading") return;
 
-    if (!isTauriRuntime()) {
+    const tauriMode = isTauriRuntime();
+    if (!tauriMode && !isNativeBackendAvailable()) {
       if (!silent) {
         set({
           modalOpen: true,
           status: "error",
           errorMessage:
-            "当前运行于纯浏览器预览环境，仅桌面端安装包支持内置自动更新；请前往 GitHub Releases 下载桌面端。",
+            "当前运行于纯浏览器预览环境，仅桌面端与 IDE 插件支持在线检查与升级；请前往 GitHub Releases 下载桌面端。",
         });
       }
       return;
@@ -89,11 +100,39 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
     set({
       status: "checking",
       errorMessage: null,
+      pluginUpgradeMessage: null,
       downloadedBytes: 0,
       totalBytes: 0,
     });
 
     try {
+      if (!tauriMode) {
+        const res = await checkPluginUpdate();
+        if (res.hasUpdate) {
+          set({
+            status: "available",
+            pendingUpdate: null,
+            currentVersion: res.currentVersion || get().currentVersion,
+            newVersion: res.latestVersion,
+            releaseDate: null,
+            releaseNotes: null,
+            totalBytes: res.assetSize,
+            lastCheckedAt: Date.now(),
+          });
+        } else {
+          set({
+            status: "up-to-date",
+            pendingUpdate: null,
+            currentVersion: res.currentVersion || get().currentVersion,
+            newVersion: null,
+            releaseDate: null,
+            releaseNotes: null,
+            lastCheckedAt: Date.now(),
+          });
+        }
+        return;
+      }
+
       const update = await check({ timeout: 15000 });
       const prevUpdate = get().pendingUpdate;
 
@@ -138,8 +177,33 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
   },
 
   installUpdate: async () => {
+    if (get().status === "downloading") return;
+
+    if (!isTauriRuntime()) {
+      if (!isNativeBackendAvailable()) return;
+      set({
+        status: "downloading",
+        downloadedBytes: 0,
+        errorMessage: null,
+        pluginUpgradeMessage: null,
+      });
+      try {
+        const res = await executePluginUpgrade(false, true);
+        set({
+          status: "ready",
+          pluginUpgradeMessage: res.message,
+        });
+      } catch (err) {
+        set({
+          status: "error",
+          errorMessage: `在线升级插件失败：${String(err)}`,
+        });
+      }
+      return;
+    }
+
     const update = get().pendingUpdate;
-    if (!update || get().status === "downloading") return;
+    if (!update) return;
 
     set({
       status: "downloading",

@@ -1,9 +1,11 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import {
+  isMcpAppRuntime,
   isNativeBackendAvailable,
   isTauriRuntime,
   isVscodeWebviewRuntime,
   notifyWebviewReady,
+  subscribeMcpRepoIntent,
   transportInvoke,
   transportListen,
   transportOpenExternalUrl,
@@ -38,10 +40,12 @@ import type {
 } from "../types/git";
 
 export {
+  isMcpAppRuntime,
   isNativeBackendAvailable,
   isTauriRuntime,
   isVscodeWebviewRuntime,
   notifyWebviewReady,
+  subscribeMcpRepoIntent,
 };
 
 const invoke = transportInvoke;
@@ -474,4 +478,35 @@ export async function uninstallClient(
   clearUserData: boolean
 ): Promise<string> {
   return invoke<string>("uninstall_client", { clearUserData });
+}
+
+export interface PluginUpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  assetName: string;
+  assetSize: number;
+  releaseUrl: string;
+}
+
+export interface PluginUpgradeExecuteResult {
+  previousVersion: string;
+  newVersion: string;
+  upgraded: boolean;
+  syncedPlugins: boolean;
+  message: string;
+}
+
+export async function checkPluginUpdate(): Promise<PluginUpdateCheckResult> {
+  return invoke<PluginUpdateCheckResult>("check_plugin_update", {});
+}
+
+export async function executePluginUpgrade(
+  force = false,
+  syncPlugins = true
+): Promise<PluginUpgradeExecuteResult> {
+  return invoke<PluginUpgradeExecuteResult>("execute_plugin_upgrade", {
+    force,
+    syncPlugins,
+  });
 }
