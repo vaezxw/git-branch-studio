@@ -4,6 +4,7 @@
   "description": "面向研发流程的多仓库 Git 分支治理工作台 & AI MCP 插件（支持 Cursor / VS Code / Windsurf / Trae）",
   "version": "0.3.6",
   "publisher": "git-branch-studio",
+  "icon": "media/icon.png",
   "license": "MIT",
   "engines": {
     "vscode": "^1.85.0"
