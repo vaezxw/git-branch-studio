@@ -61,6 +61,7 @@ export function CreateBranchModal() {
   const {
     snapshot,
     createBranchModalOpen,
+    createBranchPresetBase,
     creatingBranch,
     closeCreateBranchModal,
     submitCreateBranch,
@@ -74,13 +75,18 @@ export function CreateBranchModal() {
 
   useEffect(() => {
     if (createBranchModalOpen && snapshot) {
-      setBaseBranch(snapshot.baseBranch);
+      const presetBranch = createBranchPresetBase
+        ? snapshot.branches.find(
+            (b) => b.name === createBranchPresetBase && b.role !== "integration"
+          )
+        : undefined;
+      setBaseBranch(presetBranch ? presetBranch.name : snapshot.baseBranch);
       setSlug("");
       setScenarioId("feat");
       setCheckout(true);
       setPushToRemote(false);
     }
-  }, [createBranchModalOpen, snapshot]);
+  }, [createBranchModalOpen, createBranchPresetBase, snapshot]);
 
   if (!createBranchModalOpen || !snapshot) return null;
 

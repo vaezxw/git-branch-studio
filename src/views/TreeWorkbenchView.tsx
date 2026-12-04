@@ -1,14 +1,22 @@
 import {
   AlertTriangle,
+  ArrowDownToLine,
+  ArrowRightLeft,
+  ArrowUpFromLine,
   Check,
   ChevronDown,
   ChevronRight,
   Cloud,
   CloudDownload,
+  Copy,
+  Eye,
   FileEdit,
+  Filter,
   FolderGit,
   GitBranch,
+  GitBranchPlus,
   GitCommitHorizontal,
+  GitMerge,
   Globe,
   Loader2,
   Minus,
@@ -22,6 +30,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { safeStorage } from "../api/storage";
 import { CommitGraphPanel } from "../components/CommitGraphPanel";
+import { copyTextToClipboard, useContextMenuStore } from "../components/ContextMenu";
 import { DiffViewer } from "../components/DiffViewer";
 import {
   remoteBranchToBranchInfo,
@@ -154,8 +163,10 @@ export function TreeWorkbenchView() {
     triggerMergePreview,
     openCreateBranchModal,
     openPullModal,
+    pushBranch,
     loadCommitGraph,
   } = useRepoStore();
+  const openMenu = useContextMenuStore((s) => s.openMenu);
 
   const [sizes, setSizes] = useState<PanelSizes>(loadPanelSizes);
   const [draggingKey, setDraggingKey] = useState<keyof PanelSizes | null>(null);
@@ -456,6 +467,152 @@ export function TreeWorkbenchView() {
                             onDoubleClick={() => {
                               if (!b.isCurrent) void checkoutBranchAction(b.name);
                             }}
+                            onContextMenu={(e) => {
+                              const hasRemote =
+                                (snapshot.remotes?.length ?? 0) > 0 ||
+                                Boolean(snapshot.remoteUrl);
+                              openMenu(e, [
+                                { type: "header", id: "lb-hdr", label: b.name },
+                                ...(!b.isCurrent
+                                  ? [
+                                      {
+                                        id: "lb-checkout",
+                                        label: "切换到此分支 (Checkout)",
+                                        icon: (
+                                          <ArrowRightLeft className="w-3.5 h-3.5 text-emerald-400" />
+                                        ),
+                                        onSelect: () => checkoutBranchAction(b.name),
+                                      },
+                                    ]
+                                  : []),
+                                ...(!b.isCurrent && b.role !== "integration"
+                                  ? [
+                                      {
+                                        id: "lb-merge",
+                                        label: `合入到当前分支 (${snapshot.currentBranch})`,
+                                        icon: (
+                                          <GitMerge className="w-3.5 h-3.5 text-cyan-400" />
+                                        ),
+                                        onSelect: () =>
+                                          triggerMergePreview(
+                                            b.name,
+                                            snapshot.currentBranch
+                                          ),
+                                      },
+                                    ]
+                                  : []),
+                                ...(b.isCurrent && hasRemote
+                                  ? [
+                                      {
+                                        id: "lb-pull",
+                                        label: "拉取更新 (Pull)...",
+                                        icon: (
+                                          <ArrowDownToLine className="w-3.5 h-3.5 text-cyan-400" />
+                                        ),
+                                        disabled: isDemoMode,
+                                        onSelect: () => openPullModal(),
+                                      },
+                                      {
+                                        id: "lb-push",
+                                        label: "推送到远端 (Push)",
+                                        icon: (
+                                          <ArrowUpFromLine className="w-3.5 h-3.5 text-emerald-400" />
+                                        ),
+                                        disabled: isDemoMode,
+                                        onSelect: () => pushBranch(b.name),
+                                      },
+                                    ]
+                                  : []),
+                                ...(!b.isCurrent && hasRemote && !isDemoMode
+                                  ? [
+                                      {
+                                        id: "lb-push-other",
+                                        label: "推送到远端 (Push)",
+                                        icon: (
+                                          <ArrowUpFromLine className="w-3.5 h-3.5 text-emerald-400" />
+                                        ),
+                                        onSelect: () => pushBranch(b.name),
+                                      },
+                                    ]
+                                  : []),
+                                ...(b.role !== "integration"
+                                  ? [
+                                      {
+                                        id: "lb-new-from",
+                                        label: "基于此分支新建分支...",
+                                        icon: (
+                                          <GitBranchPlus className="w-3.5 h-3.5 text-sky-400" />
+                                        ),
+                                        onSelect: () => openCreateBranchModal(b.name),
+                                      },
+                                    ]
+                                  : []),
+                                {
+                                  id: "lb-graph-only",
+                                  label: "在图谱中仅看此分支",
+                                  icon: (
+                                    <Filter className="w-3.5 h-3.5 text-violet-400" />
+                                  ),
+                                  onSelect: () => {
+                                    setPanelMode("history");
+                                    void selectBranch(b);
+                                    void loadCommitGraph({
+                                      scope: "branch",
+                                      branchOverride: b.name,
+                                    });
+                                  },
+                                },
+                                { type: "divider", id: "lb-div-1" },
+                                {
+                                  id: "lb-copy-name",
+                                  label: "复制分支名称",
+                                  icon: <Copy className="w-3.5 h-3.5 text-slate-400" />,
+                                  onSelect: () =>
+                                    copyTextToClipboard(
+                                      b.name,
+                                      `已复制分支名: ${b.name}`
+                                    ),
+                                },
+                                ...(b.commitHash
+                                  ? [
+                                      {
+                                        id: "lb-copy-hash",
+                                        label: "复制最新 Commit Hash",
+                                        icon: (
+                                          <Copy className="w-3.5 h-3.5 text-slate-400" />
+                                        ),
+                                        onSelect: () =>
+                                          copyTextToClipboard(
+                                            b.commitHash.slice(0, 12),
+                                            "已复制提交 Hash"
+                                          ),
+                                      },
+                                    ]
+                                  : []),
+                                ...(!b.isCurrent && !b.isProtected
+                                  ? [
+                                      { type: "divider" as const, id: "lb-div-2" },
+                                      {
+                                        id: "lb-delete",
+                                        label: "删除分支...",
+                                        icon: (
+                                          <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+                                        ),
+                                        danger: true,
+                                        onSelect: () => {
+                                          setDeleteForce(false);
+                                          setDeleteRemoteToo(false);
+                                          setConfirmAction({
+                                            kind: "deleteBranch",
+                                            branchName: b.name,
+                                            hasRemote: b.hasRemote,
+                                          });
+                                        },
+                                      },
+                                    ]
+                                  : []),
+                              ]);
+                            }}
                             className={`group pl-5 pr-1.5 py-1.5 rounded-md flex items-center justify-between gap-1 cursor-pointer transition-colors ${
                               isSelected
                                 ? "bg-[#192438] text-cyan-200 border border-cyan-500/35"
@@ -629,6 +786,84 @@ export function TreeWorkbenchView() {
                               onDoubleClick={() =>
                                 void checkoutBranchAction(rb.name)
                               }
+                              onContextMenu={(e) => {
+                                openMenu(e, [
+                                  { type: "header", id: "rb-hdr", label: rb.name },
+                                  {
+                                    id: "rb-checkout",
+                                    label: "检出到本地分支 (Checkout)",
+                                    icon: (
+                                      <ArrowRightLeft className="w-3.5 h-3.5 text-emerald-400" />
+                                    ),
+                                    onSelect: () => checkoutBranchAction(rb.name),
+                                  },
+                                  {
+                                    id: "rb-pull",
+                                    label: "拉取到当前分支 (Pull)...",
+                                    icon: (
+                                      <ArrowDownToLine className="w-3.5 h-3.5 text-cyan-400" />
+                                    ),
+                                    disabled: isDemoMode,
+                                    onSelect: () =>
+                                      openPullModal({
+                                        remote: rb.remoteName,
+                                        branch: rb.shortName,
+                                      }),
+                                  },
+                                  ...(rb.role !== "integration"
+                                    ? [
+                                        {
+                                          id: "rb-merge",
+                                          label: `合入到当前分支 (${snapshot.currentBranch})`,
+                                          icon: (
+                                            <GitMerge className="w-3.5 h-3.5 text-cyan-400" />
+                                          ),
+                                          onSelect: () =>
+                                            triggerMergePreview(
+                                              rb.name,
+                                              snapshot.currentBranch
+                                            ),
+                                        },
+                                      ]
+                                    : []),
+                                  {
+                                    id: "rb-locate",
+                                    label: "在图谱中定位",
+                                    icon: (
+                                      <Eye className="w-3.5 h-3.5 text-violet-400" />
+                                    ),
+                                    onSelect: () =>
+                                      focusBranchInGraph(
+                                        remoteBranchToBranchInfo(rb)
+                                      ),
+                                  },
+                                  { type: "divider", id: "rb-div" },
+                                  {
+                                    id: "rb-copy-full",
+                                    label: "复制远端分支名",
+                                    icon: (
+                                      <Copy className="w-3.5 h-3.5 text-slate-400" />
+                                    ),
+                                    onSelect: () =>
+                                      copyTextToClipboard(
+                                        rb.name,
+                                        `已复制远端分支名: ${rb.name}`
+                                      ),
+                                  },
+                                  {
+                                    id: "rb-copy-short",
+                                    label: "复制短分支名",
+                                    icon: (
+                                      <Copy className="w-3.5 h-3.5 text-slate-400" />
+                                    ),
+                                    onSelect: () =>
+                                      copyTextToClipboard(
+                                        rb.shortName,
+                                        `已复制分支名: ${rb.shortName}`
+                                      ),
+                                  },
+                                ]);
+                              }}
                               className={`group pl-6 pr-1.5 py-1.5 rounded-md flex items-center justify-between gap-1 cursor-pointer transition-colors ${
                                 isSelected
                                   ? "bg-[#192438] text-cyan-200 border border-cyan-500/35"
@@ -745,6 +980,48 @@ export function TreeWorkbenchView() {
                           setActiveWorkingFile({ path: item.path, staged: true });
                           void loadWorkingFileDiff(item.path, true);
                         }}
+                        onContextMenu={(e) => {
+                          const fileName =
+                            item.path.split(/[/\\]/).pop() || item.path;
+                          openMenu(e, [
+                            { type: "header", id: "sf-hdr", label: fileName },
+                            {
+                              id: "sf-unstage",
+                              label: "取消暂存 (Unstage)",
+                              icon: <Minus className="w-3.5 h-3.5 text-amber-400" />,
+                              onSelect: () => unstageFilesAction([item.path], false),
+                            },
+                            {
+                              id: "sf-unstage-all",
+                              label: "全部取消暂存",
+                              icon: <Minus className="w-3.5 h-3.5 text-slate-400" />,
+                              onSelect: () => unstageFilesAction([], true),
+                            },
+                            {
+                              id: "sf-diff",
+                              label: "查看文件 Diff",
+                              icon: <Eye className="w-3.5 h-3.5 text-cyan-400" />,
+                              onSelect: () => {
+                                setActiveWorkingFile({
+                                  path: item.path,
+                                  staged: true,
+                                });
+                                void loadWorkingFileDiff(item.path, true);
+                              },
+                            },
+                            { type: "divider", id: "sf-div" },
+                            {
+                              id: "sf-copy-path",
+                              label: "复制文件路径",
+                              icon: <Copy className="w-3.5 h-3.5 text-slate-400" />,
+                              onSelect: () =>
+                                copyTextToClipboard(
+                                  item.path,
+                                  "已复制文件路径"
+                                ),
+                            },
+                          ]);
+                        }}
                         className={`group px-3.5 py-2 flex items-center justify-between gap-2 cursor-pointer ${
                           active ? "bg-[#172336]" : "hover:bg-[#121721]"
                         }`}
@@ -813,6 +1090,61 @@ export function TreeWorkbenchView() {
                             staged: false,
                           });
                           void loadWorkingFileDiff(item.path, false);
+                        }}
+                        onContextMenu={(e) => {
+                          const fileName =
+                            item.path.split(/[/\\]/).pop() || item.path;
+                          openMenu(e, [
+                            { type: "header", id: "uf-hdr", label: fileName },
+                            {
+                              id: "uf-stage",
+                              label: "暂存此文件 (Stage)",
+                              icon: (
+                                <Plus className="w-3.5 h-3.5 text-emerald-400" />
+                              ),
+                              onSelect: () => stageFilesAction([item.path], false),
+                            },
+                            {
+                              id: "uf-stage-all",
+                              label: "全部暂存",
+                              icon: <Plus className="w-3.5 h-3.5 text-cyan-400" />,
+                              onSelect: () => stageFilesAction([], true),
+                            },
+                            {
+                              id: "uf-diff",
+                              label: "查看文件 Diff",
+                              icon: <Eye className="w-3.5 h-3.5 text-cyan-400" />,
+                              onSelect: () => {
+                                setActiveWorkingFile({
+                                  path: item.path,
+                                  staged: false,
+                                });
+                                void loadWorkingFileDiff(item.path, false);
+                              },
+                            },
+                            { type: "divider", id: "uf-div-1" },
+                            {
+                              id: "uf-copy-path",
+                              label: "复制文件路径",
+                              icon: <Copy className="w-3.5 h-3.5 text-slate-400" />,
+                              onSelect: () =>
+                                copyTextToClipboard(
+                                  item.path,
+                                  "已复制文件路径"
+                                ),
+                            },
+                            { type: "divider", id: "uf-div-2" },
+                            {
+                              id: "uf-discard",
+                              label: "丢弃本地改动...",
+                              icon: (
+                                <RotateCcw className="w-3.5 h-3.5 text-rose-400" />
+                              ),
+                              danger: true,
+                              onSelect: () =>
+                                handleDiscardItem(item.path, item.statusCode),
+                            },
+                          ]);
                         }}
                         className={`group px-3.5 py-2 flex items-center justify-between gap-2 cursor-pointer ${
                           active ? "bg-[#172336]" : "hover:bg-[#121721]"
@@ -935,7 +1267,15 @@ export function TreeWorkbenchView() {
             style={{ height: sizes.graphHeight }}
             className="gbs-glass-pane shrink-0 flex flex-col min-h-0 overflow-hidden"
           >
-            <CommitGraphPanel />
+            <CommitGraphPanel
+              onRequestHardReset={(commit) =>
+                setConfirmAction({
+                  kind: "resetHard",
+                  hash: commit.hash,
+                  subject: commit.subject,
+                })
+              }
+            />
           </div>
 
           <HorizontalResizeHandle
@@ -1092,6 +1432,39 @@ export function TreeWorkbenchView() {
                                   selectedCommitDetail.hash,
                                   f.path
                                 );
+                              }}
+                              onContextMenu={(e) => {
+                                const fileName =
+                                  f.path.split(/[/\\]/).pop() || f.path;
+                                openMenu(e, [
+                                  { type: "header", id: "cf-hdr", label: fileName },
+                                  {
+                                    id: "cf-diff",
+                                    label: "查看文件 Diff",
+                                    icon: (
+                                      <Eye className="w-3.5 h-3.5 text-cyan-400" />
+                                    ),
+                                    onSelect: () => {
+                                      setActiveCommitFile(f.path);
+                                      void loadCommitFileDiff(
+                                        selectedCommitDetail.hash,
+                                        f.path
+                                      );
+                                    },
+                                  },
+                                  {
+                                    id: "cf-copy-path",
+                                    label: "复制文件路径",
+                                    icon: (
+                                      <Copy className="w-3.5 h-3.5 text-slate-400" />
+                                    ),
+                                    onSelect: () =>
+                                      copyTextToClipboard(
+                                        f.path,
+                                        "已复制文件路径"
+                                      ),
+                                  },
+                                ]);
                               }}
                               className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                                 active

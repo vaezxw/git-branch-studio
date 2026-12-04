@@ -3,11 +3,15 @@ import {
   ArrowRightLeft,
   ArrowUpFromLine,
   Cloud,
+  Copy,
+  Eye,
   GitBranch,
   GitMerge,
   Loader2,
+  RotateCcw,
   Search,
   Tag,
+  Undo2,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useRepoStore } from "../stores/useRepoStore";
@@ -17,6 +21,7 @@ import {
   type GraphRowLayout,
 } from "../utils/commitGraphLayout";
 import { formatDateTime } from "../utils/roles";
+import { copyTextToClipboard, useContextMenuStore } from "./ContextMenu";
 import { ThemedSelect } from "./ThemedSelect";
 
 const ROW_HEIGHT = 30;
@@ -207,7 +212,11 @@ function RefPill({ badge }: { badge: RefBadge }) {
   );
 }
 
-export function CommitGraphPanel() {
+export function CommitGraphPanel({
+  onRequestHardReset,
+}: {
+  onRequestHardReset?: (commit: GraphCommitItem) => void;
+} = {}) {
   const {
     snapshot,
     selectedBranch,
@@ -227,7 +236,10 @@ export function CommitGraphPanel() {
     openPullModal,
     pushBranch,
     triggerMergePreview,
+    revertCommitAction,
+    resetBranchAction,
   } = useRepoStore();
+  const openMenu = useContextMenuStore((s) => s.openMenu);
 
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -417,6 +429,76 @@ export function CommitGraphPanel() {
                 <div
                   key={commit.hash}
                   onClick={() => void loadCommitDetail(commit.hash)}
+                  onContextMenu={(e) => {
+                    openMenu(e, [
+                      {
+                        type: "header",
+                        id: "cm-hdr",
+                        label: `${commit.shortHash} · ${commit.author}`,
+                      },
+                      {
+                        id: "cm-detail",
+                        label: "查看提交详情",
+                        icon: <Eye className="w-3.5 h-3.5 text-cyan-400" />,
+                        onSelect: () => loadCommitDetail(commit.hash),
+                      },
+                      { type: "divider", id: "cm-div-1" },
+                      {
+                        id: "cm-copy-hash",
+                        label: "复制完整 Commit Hash",
+                        icon: <Copy className="w-3.5 h-3.5 text-slate-400" />,
+                        onSelect: () =>
+                          copyTextToClipboard(commit.hash, "已复制完整 Commit Hash"),
+                      },
+                      {
+                        id: "cm-copy-short",
+                        label: `复制短 Hash (${commit.shortHash})`,
+                        icon: <Copy className="w-3.5 h-3.5 text-slate-400" />,
+                        onSelect: () =>
+                          copyTextToClipboard(
+                            commit.shortHash,
+                            `已复制短 Hash: ${commit.shortHash}`
+                          ),
+                      },
+                      {
+                        id: "cm-copy-msg",
+                        label: "复制提交信息",
+                        icon: <Copy className="w-3.5 h-3.5 text-slate-400" />,
+                        onSelect: () =>
+                          copyTextToClipboard(commit.subject, "已复制提交信息"),
+                      },
+                      { type: "divider", id: "cm-div-2" },
+                      {
+                        id: "cm-revert",
+                        label: "Revert 撤销此提交",
+                        icon: <Undo2 className="w-3.5 h-3.5 text-amber-400" />,
+                        onSelect: () => revertCommitAction(commit.hash),
+                      },
+                      {
+                        id: "cm-reset-soft",
+                        label: "Soft 回滚到此提交 (--soft)",
+                        icon: <RotateCcw className="w-3.5 h-3.5 text-emerald-400" />,
+                        onSelect: () => resetBranchAction(commit.hash, "soft"),
+                      },
+                      {
+                        id: "cm-reset-mixed",
+                        label: "Mixed 回滚到此提交 (--mixed)",
+                        icon: <RotateCcw className="w-3.5 h-3.5 text-amber-400" />,
+                        onSelect: () => resetBranchAction(commit.hash, "mixed"),
+                      },
+                      ...(onRequestHardReset
+                        ? [
+                            {
+                              id: "cm-reset-hard",
+                              label: "Hard 硬重置到此提交 (--hard)...",
+                              icon: <RotateCcw className="w-3.5 h-3.5 text-rose-400" />,
+                              danger: true,
+                              onSelect: () => onRequestHardReset(commit),
+                            },
+                          ]
+                        : []),
+                    ]);
+                  }}
                   className={`h-[30px] flex items-center text-xs border-b border-[#121721] cursor-pointer transition-colors ${
                     isSelected
                       ? "bg-[#172C46] text-white"

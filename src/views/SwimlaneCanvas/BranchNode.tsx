@@ -1,13 +1,25 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import {
   AlertCircle,
+  ArrowDownToLine,
+  ArrowRightLeft,
+  ArrowUpFromLine,
   Cloud,
+  Copy,
+  Eye,
   ExternalLink,
   GitBranch,
+  GitBranchPlus,
+  GitMerge,
   GitPullRequest,
   Lock,
 } from "lucide-react";
 import { openExternalUrl } from "../../api/tauri";
+import {
+  copyTextToClipboard,
+  useContextMenuStore,
+} from "../../components/ContextMenu";
+import { useRepoStore } from "../../stores/useRepoStore";
 import type { BranchInfo, MergeRequestInfo } from "../../types/git";
 import { formatRelativeTime, getRoleMeta } from "../../utils/roles";
 
@@ -31,10 +43,106 @@ export function BranchNode({ data }: NodeProps) {
   } = data as BranchNodeData;
   const meta = getRoleMeta(branch.role);
   const primaryMr = openMrs[0];
+  const openMenu = useContextMenuStore((s) => s.openMenu);
 
   return (
     <div
       onClick={() => onSelect(branch)}
+      onContextMenu={(e) => {
+        const {
+          snapshot,
+          checkoutBranchAction,
+          triggerMergePreview,
+          pushBranch,
+          openPullModal,
+          openCreateBranchModal,
+        } = useRepoStore.getState();
+
+        openMenu(e, [
+          { type: "header", id: "bn-hdr", label: branch.name },
+          {
+            id: "bn-select",
+            label: "查看分支提交记录",
+            icon: <Eye className="w-3.5 h-3.5 text-cyan-400" />,
+            onSelect: () => onSelect(branch),
+          },
+          ...(!branch.isCurrent
+            ? [
+                {
+                  id: "bn-checkout",
+                  label: "切换到此分支 (Checkout)",
+                  icon: <ArrowRightLeft className="w-3.5 h-3.5 text-emerald-400" />,
+                  onSelect: () => checkoutBranchAction(branch.name),
+                },
+              ]
+            : []),
+          ...(!branch.isCurrent && branch.role !== "integration" && snapshot
+            ? [
+                {
+                  id: "bn-merge",
+                  label: `合入到当前分支 (${snapshot.currentBranch})`,
+                  icon: <GitMerge className="w-3.5 h-3.5 text-cyan-400" />,
+                  onSelect: () =>
+                    triggerMergePreview(branch.name, snapshot.currentBranch),
+                },
+              ]
+            : []),
+          ...(branch.isCurrent && hasRemoteRepo
+            ? [
+                {
+                  id: "bn-pull",
+                  label: "拉取更新 (Pull)...",
+                  icon: <ArrowDownToLine className="w-3.5 h-3.5 text-cyan-400" />,
+                  onSelect: () => openPullModal(),
+                },
+                {
+                  id: "bn-push",
+                  label: "推送到远端 (Push)",
+                  icon: <ArrowUpFromLine className="w-3.5 h-3.5 text-emerald-400" />,
+                  onSelect: () => pushBranch(branch.name),
+                },
+              ]
+            : []),
+          ...(!branch.isCurrent && !branch.isRemoteOnly && hasRemoteRepo
+            ? [
+                {
+                  id: "bn-push-other",
+                  label: "推送到远端 (Push)",
+                  icon: <ArrowUpFromLine className="w-3.5 h-3.5 text-emerald-400" />,
+                  onSelect: () => pushBranch(branch.name),
+                },
+              ]
+            : []),
+          ...(branch.role !== "integration" && !branch.isRemoteOnly
+            ? [
+                {
+                  id: "bn-new-from",
+                  label: "基于此分支新建分支...",
+                  icon: <GitBranchPlus className="w-3.5 h-3.5 text-sky-400" />,
+                  onSelect: () => openCreateBranchModal(branch.name),
+                },
+              ]
+            : []),
+          ...(primaryMr
+            ? [
+                {
+                  id: "bn-open-mr",
+                  label: `在浏览器打开 MR #${primaryMr.number}`,
+                  icon: <ExternalLink className="w-3.5 h-3.5 text-violet-400" />,
+                  onSelect: () => openExternalUrl(primaryMr.webUrl),
+                },
+              ]
+            : []),
+          { type: "divider", id: "bn-div" },
+          {
+            id: "bn-copy-name",
+            label: "复制分支名称",
+            icon: <Copy className="w-3.5 h-3.5 text-slate-400" />,
+            onSelect: () =>
+              copyTextToClipboard(branch.name, `已复制分支名: ${branch.name}`),
+          },
+        ]);
+      }}
       className={`gbs-branch-card group relative w-[262px] rounded-xl bg-[#121721] border transition-all cursor-pointer shadow-lg ${
         isSelected
           ? "border-cyan-400 ring-2 ring-cyan-500/25"

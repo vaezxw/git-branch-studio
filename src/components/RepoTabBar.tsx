@@ -3,17 +3,22 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  CloudDownload,
+  Copy,
   FolderGit2,
   GitBranch,
   Home,
   LayoutGrid,
   Loader2,
   Plus,
+  RefreshCw,
   X,
+  XCircle,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRepoStore } from "../stores/useRepoStore";
+import { copyTextToClipboard, useContextMenuStore } from "./ContextMenu";
 import { ThemeSwitcher } from "./ThemeSwitcher";
 import { BrandAboutButton, SystemMoreMenuButton } from "./TopbarMenus";
 import { UpdateBadgeButton } from "./UpdateModal";
@@ -41,7 +46,10 @@ export function RepoTabBar() {
     closeRepoTab,
     closeOtherRepoTabs,
     pickAndOpenRepo,
+    refreshRepo,
+    fetchAllRemote,
   } = useRepoStore();
+  const openMenu = useContextMenuStore((s) => s.openMenu);
 
   const isOverview = activeRepoPath === "__overview__";
   const isHome = activeRepoPath === null;
@@ -214,6 +222,63 @@ export function RepoTabBar() {
                 }}
                 data-no-drag="true"
                 onClick={() => switchRepoTab(path)}
+                onContextMenu={(e) => {
+                  const isDemo = session?.isDemoMode ?? false;
+                  openMenu(e, [
+                    { type: "header", id: "tab-hdr", label: name },
+                    ...(!active
+                      ? [
+                          {
+                            id: "tab-switch",
+                            label: "切换到此仓库",
+                            icon: <FolderGit2 className="w-3.5 h-3.5 text-cyan-400" />,
+                            onSelect: () => switchRepoTab(path),
+                          },
+                        ]
+                      : []),
+                    {
+                      id: "tab-refresh",
+                      label: "刷新此仓库",
+                      icon: <RefreshCw className="w-3.5 h-3.5 text-cyan-400" />,
+                      onSelect: () => refreshRepo(path),
+                    },
+                    ...(!isDemo
+                      ? [
+                          {
+                            id: "tab-fetch",
+                            label: "拉取远端引用 (Fetch)",
+                            icon: <CloudDownload className="w-3.5 h-3.5 text-sky-400" />,
+                            onSelect: () => fetchAllRemote(path),
+                          },
+                        ]
+                      : []),
+                    { type: "divider", id: "tab-div-1" },
+                    {
+                      id: "tab-copy-path",
+                      label: "复制仓库路径",
+                      icon: <Copy className="w-3.5 h-3.5 text-slate-400" />,
+                      onSelect: () => copyTextToClipboard(path, "已复制仓库路径"),
+                    },
+                    { type: "divider", id: "tab-div-2" },
+                    {
+                      id: "tab-close",
+                      label: "关闭标签页",
+                      icon: <X className="w-3.5 h-3.5 text-slate-400" />,
+                      onSelect: () => closeRepoTab(path),
+                    },
+                    ...(openedRepoPaths.length > 1
+                      ? [
+                          {
+                            id: "tab-close-others",
+                            label: "关闭其他标签页",
+                            icon: <XCircle className="w-3.5 h-3.5 text-rose-400" />,
+                            danger: true,
+                            onSelect: () => closeOtherRepoTabs(path),
+                          },
+                        ]
+                      : []),
+                  ]);
+                }}
                 onMouseDown={(e) => {
                   if (e.button === 1) {
                     e.preventDefault();

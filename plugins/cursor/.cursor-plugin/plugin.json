@@ -1,6 +1,6 @@
 {
   "name": "git-branch-studio",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "description": "面向研发流程的 Git 分支治理插件：提供分支流向规范拦截、无感冲突预检、隔离 Worktree 合并、test 重组、Hotfix 漏合追踪与自动快照回滚。",
   "author": {
     "name": "Git Branch Studio"

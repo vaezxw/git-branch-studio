@@ -364,6 +364,7 @@ interface RepoState {
   mergeModalOpen: boolean;
 
   createBranchModalOpen: boolean;
+  createBranchPresetBase: string | null;
   creatingBranch: boolean;
   pushingBranch: boolean;
 
@@ -520,7 +521,7 @@ interface RepoState {
   submitCreateMr: (req: CreateMrRequest) => Promise<MergeRequestInfo | null>;
   closeMergeModal: () => void;
 
-  openCreateBranchModal: () => void;
+  openCreateBranchModal: (baseBranch?: unknown) => void;
   closeCreateBranchModal: () => void;
   submitCreateBranch: (
     branchName: string,
@@ -617,6 +618,7 @@ export const useRepoStore = create<RepoState>((set, get) => {
     mergeModalOpen: false,
 
     createBranchModalOpen: false,
+    createBranchPresetBase: null,
     creatingBranch: false,
     pushingBranch: false,
 
@@ -2223,8 +2225,18 @@ export const useRepoStore = create<RepoState>((set, get) => {
         mergeExecuteResult: null,
       }),
 
-    openCreateBranchModal: () => set({ createBranchModalOpen: true }),
-    closeCreateBranchModal: () => set({ createBranchModalOpen: false }),
+    openCreateBranchModal: (baseBranch) => {
+      const preset =
+        typeof baseBranch === "string" && baseBranch.trim()
+          ? baseBranch.trim()
+          : null;
+      set({
+        createBranchModalOpen: true,
+        createBranchPresetBase: preset,
+      });
+    },
+    closeCreateBranchModal: () =>
+      set({ createBranchModalOpen: false, createBranchPresetBase: null }),
 
     submitCreateBranch: async (branchName, baseBranch, checkout, pushToRemote) => {
       const path = get().activeRepoPath;
@@ -2249,7 +2261,11 @@ export const useRepoStore = create<RepoState>((set, get) => {
             pushToRemote ? "，且已推送至 origin" : ""
           }`
         );
-        set({ createBranchModalOpen: false, creatingBranch: false });
+        set({
+          createBranchModalOpen: false,
+          createBranchPresetBase: null,
+          creatingBranch: false,
+        });
         await get().openRepo(path, true, get().activeRepoPath === path);
         return true;
       } catch (err) {

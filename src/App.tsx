@@ -28,6 +28,7 @@ import {
 import { AboutModal } from "./components/AboutModal";
 import { BackupModal } from "./components/BackupModal";
 import { BrandLogo } from "./components/BrandLogo";
+import { ContextMenuHost } from "./components/ContextMenu";
 import { CommitDrawer } from "./components/CommitDrawer";
 import { CreateBranchModal } from "./components/CreateBranchModal";
 import {
@@ -481,6 +482,7 @@ export function App() {
       <AboutModal />
       <UninstallModal />
       <GitOperationModal />
+      <ContextMenuHost />
 
       {toasts.length > 0 && (
         <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm">
