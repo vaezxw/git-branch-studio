@@ -966,7 +966,7 @@ dependencies = [
 
 [[package]]
 name = "gbs-cli"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "gbs-core",
  "regex",
@@ -978,7 +978,7 @@ dependencies = [
 
 [[package]]
 name = "gbs-core"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "keyring",
  "notify",
@@ -1158,7 +1158,7 @@ dependencies = [
 
 [[package]]
 name = "git-branch-studio"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "gbs-core",
  "regex",

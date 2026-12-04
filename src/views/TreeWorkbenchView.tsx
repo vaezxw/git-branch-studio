@@ -95,8 +95,9 @@ function VerticalResizeHandle({
   return (
     <div
       onMouseDown={onMouseDown}
+      data-active={active ? "true" : "false"}
       title="按住左右拖拽调整列宽"
-      className="gbs-resize-handle relative w-[5px] -mx-[2px] z-20 shrink-0 cursor-col-resize group select-none flex justify-center"
+      className="gbs-resize-handle gbs-resize-handle-v relative w-[5px] -mx-[2px] z-20 shrink-0 cursor-col-resize group select-none flex items-center justify-center"
     >
       <div
         className={`w-[1px] h-full transition-colors ${
@@ -119,8 +120,9 @@ function HorizontalResizeHandle({
   return (
     <div
       onMouseDown={onMouseDown}
+      data-active={active ? "true" : "false"}
       title="按住上下拖拽调整图谱与详情区高度"
-      className="gbs-resize-handle relative h-[5px] -my-[2px] z-20 shrink-0 cursor-row-resize group select-none flex items-center"
+      className="gbs-resize-handle gbs-resize-handle-h relative h-[5px] -my-[2px] z-20 shrink-0 cursor-row-resize group select-none flex items-center justify-center"
     >
       <div
         className={`h-[1px] w-full transition-colors ${

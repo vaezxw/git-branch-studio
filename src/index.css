@@ -556,7 +556,7 @@ button:not(:disabled):active {
 /* 树形页与多仓总览：在液态玻璃下开启 10px 悬浮外边距，让各玻璃模块之间透出底色光影 */
 :root[data-theme="liquid-glass"] .gbs-tree-stage {
   padding: 10px;
-  gap: 8px;
+  gap: 0;
 }
 
 :root[data-theme="liquid-glass"] .gbs-overview-stage {
@@ -565,7 +565,8 @@ button:not(:disabled):active {
 }
 
 :root[data-theme="liquid-glass"] .gbs-tree-stack {
-  gap: 8px;
+  gap: 0;
+  overflow: visible !important;
   background: transparent !important;
   box-shadow: none !important;
 }
@@ -597,10 +598,10 @@ button:not(:disabled):active {
   backdrop-filter: blur(28px) saturate(210%) !important;
   -webkit-backdrop-filter: blur(28px) saturate(210%) !important;
   box-shadow:
-    0 0 0 1px rgba(15, 23, 42, 0.07),
+    0 0 0 1px rgba(15, 23, 42, 0.055),
     inset 0 1.5px 0 rgba(255, 255, 255, 0.96),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.36),
-    0 14px 36px -10px rgba(15, 23, 42, 0.16) !important;
+    inset 0 -1px 0 rgba(255, 255, 255, 0.38),
+    0 6px 20px -6px rgba(15, 23, 42, 0.09) !important;
 }
 
 /* 玻璃面板内部嵌套子卡片（首页功能微卡、最近仓库、内部按钮与输入框） */
@@ -657,11 +658,53 @@ button:not(:disabled):active {
 }
 
 :root[data-theme="liquid-glass"] .gbs-resize-handle > div {
-  background: rgba(15, 23, 42, 0.08);
   border-radius: 9999px;
+  box-shadow: none !important;
 }
 
-:root[data-theme="liquid-glass"] .gbs-resize-handle:hover > div {
+/* 悬浮玻璃面板之间的拖拽热区：统一 10px 透亮间距，常态隐形保持背景纯净，悬停/拖拽浮现圆润胶囊握把 */
+:root[data-theme="liquid-glass"] .gbs-tree-stage > .gbs-resize-handle-v,
+:root[data-theme="liquid-glass"] .gbs-tree-stack > .gbs-resize-handle-v {
+  width: 10px !important;
+}
+
+:root[data-theme="liquid-glass"] .gbs-tree-stack > .gbs-resize-handle-h {
+  height: 10px !important;
+}
+
+:root[data-theme="liquid-glass"] .gbs-tree-stage > .gbs-resize-handle-v > div,
+:root[data-theme="liquid-glass"] .gbs-tree-stack > .gbs-resize-handle-v > div {
+  width: 3px !important;
+  height: 40px !important;
+  opacity: 0;
+  background: rgba(15, 23, 42, 0.16);
+  transition: opacity 160ms ease, background-color 160ms ease, transform 160ms ease;
+}
+
+:root[data-theme="liquid-glass"] .gbs-tree-stack > .gbs-resize-handle-h > div {
+  height: 3px !important;
+  width: 48px !important;
+  opacity: 0;
+  background: rgba(15, 23, 42, 0.16);
+  transition: opacity 160ms ease, background-color 160ms ease, transform 160ms ease;
+}
+
+:root[data-theme="liquid-glass"] .gbs-tree-stage > .gbs-resize-handle:hover > div,
+:root[data-theme="liquid-glass"] .gbs-tree-stage > .gbs-resize-handle[data-active="true"] > div,
+:root[data-theme="liquid-glass"] .gbs-tree-stack > .gbs-resize-handle:hover > div,
+:root[data-theme="liquid-glass"] .gbs-tree-stack > .gbs-resize-handle[data-active="true"] > div {
+  opacity: 1;
+  background: var(--accent-hex);
+}
+
+/* 卡片内部细分隔线（如改动文件清单与 Diff 区之间）：保持干净 1px 淡线 */
+:root[data-theme="liquid-glass"] .gbs-glass-pane .gbs-resize-handle > div {
+  background: rgba(15, 23, 42, 0.08);
+  box-shadow: none !important;
+}
+
+:root[data-theme="liquid-glass"] .gbs-glass-pane .gbs-resize-handle:hover > div,
+:root[data-theme="liquid-glass"] .gbs-glass-pane .gbs-resize-handle[data-active="true"] > div {
   background: var(--accent-hex);
 }
 
