@@ -28,9 +28,15 @@ import {
 import { AboutModal } from "./components/AboutModal";
 import { BackupModal } from "./components/BackupModal";
 import { BrandLogo } from "./components/BrandLogo";
+import { CleanBranchesModal } from "./components/CleanBranchesModal";
 import { ContextMenuHost } from "./components/ContextMenu";
 import { CommitDrawer } from "./components/CommitDrawer";
 import { CreateBranchModal } from "./components/CreateBranchModal";
+import { CreateTagModal } from "./components/CreateTagModal";
+import {
+  CheckoutStashPromptModal,
+  CreateStashModal,
+} from "./components/StashModals";
 import {
   GitOperationModal,
   useGitOpModalStore,
@@ -474,6 +480,10 @@ export function App() {
 
       <MergePreviewModal />
       <CreateBranchModal />
+      <CreateTagModal />
+      <CreateStashModal />
+      <CheckoutStashPromptModal />
+      <CleanBranchesModal />
       <PullBranchModal />
       <RebuildTestModal />
       <BackupModal />

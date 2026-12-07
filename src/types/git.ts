@@ -377,3 +377,74 @@ export interface UninstallInfo {
   accountCount: number;
   message: string;
 }
+
+/* ================= 日常高频扩展类型（陈旧分支 / Stash / Tag） ================= */
+
+export interface StaleBranchItem {
+  name: string;
+  shortName: string;
+  category: "gone" | "merged" | string;
+  role: BranchRole | string;
+  upstreamName: string | null;
+  commitHash: string;
+  commitTime: number;
+  author: string;
+  subject: string;
+}
+
+export interface BatchBranchCleanError {
+  branchName: string;
+  reason: string;
+}
+
+export interface BatchBranchCleanResult {
+  deleted: string[];
+  failed: BatchBranchCleanError[];
+  backupRefs: string[];
+}
+
+export interface StashItem {
+  index: number;
+  refName: string;
+  branch: string;
+  message: string;
+  hash: string;
+  shortHash: string;
+  timestamp: number;
+}
+
+export interface TagItem {
+  name: string;
+  targetHash: string;
+  shortHash: string;
+  isAnnotated: boolean;
+  tagger: string;
+  message: string;
+  timestamp: number;
+}
+
+/* ================= 跨仓提交汇总（工作日报 / 周报） ================= */
+
+export interface MultiRepoCommitEntry {
+  hash: string;
+  shortHash: string;
+  subject: string;
+  author: string;
+  email: string;
+  timestamp: number;
+  refs: string;
+}
+
+export interface MultiRepoCommitGroup {
+  repoPath: string;
+  repoName: string;
+  currentBranch: string;
+  commits: MultiRepoCommitEntry[];
+  error: string | null;
+}
+
+export interface MultiRepoCommitReport {
+  detectedAuthor: string;
+  groups: MultiRepoCommitGroup[];
+  totalCommits: number;
+}

@@ -911,3 +911,73 @@ div.fixed.inset-0.z-50 > form {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ================================================================
+ * Diff 查看器轻量语法高亮与左右分栏补位槽（适配三套主题）
+ * ================================================================ */
+
+.gbs-tok-keyword {
+  color: #c084fc;
+}
+.gbs-tok-string {
+  color: #86efac;
+}
+.gbs-tok-comment {
+  color: #64748b;
+  font-style: italic;
+}
+.gbs-tok-number {
+  color: #fbbf24;
+}
+.gbs-tok-type {
+  color: #38bdf8;
+}
+.gbs-tok-attr {
+  color: #67e8f9;
+}
+
+:root[data-theme="light"] .gbs-tok-keyword,
+:root[data-theme="liquid-glass"] .gbs-tok-keyword {
+  color: #7c3aed;
+}
+:root[data-theme="light"] .gbs-tok-string,
+:root[data-theme="liquid-glass"] .gbs-tok-string {
+  color: #047857;
+}
+:root[data-theme="light"] .gbs-tok-comment,
+:root[data-theme="liquid-glass"] .gbs-tok-comment {
+  color: #64748b;
+}
+:root[data-theme="light"] .gbs-tok-number,
+:root[data-theme="liquid-glass"] .gbs-tok-number {
+  color: #b45309;
+}
+:root[data-theme="light"] .gbs-tok-type,
+:root[data-theme="liquid-glass"] .gbs-tok-type {
+  color: #0369a1;
+}
+:root[data-theme="light"] .gbs-tok-attr,
+:root[data-theme="liquid-glass"] .gbs-tok-attr {
+  color: #0e7490;
+}
+
+.gbs-diff-empty-slot {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(148, 163, 184, 0.05) 0,
+    rgba(148, 163, 184, 0.05) 4px,
+    transparent 4px,
+    transparent 8px
+  );
+}
+
+:root[data-theme="light"] .gbs-diff-empty-slot,
+:root[data-theme="liquid-glass"] .gbs-diff-empty-slot {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(15, 23, 42, 0.035) 0,
+    rgba(15, 23, 42, 0.035) 4px,
+    transparent 4px,
+    transparent 8px
+  );
+}

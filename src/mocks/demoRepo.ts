@@ -6,6 +6,8 @@ import type {
   HotfixSyncReport,
   MergeRequestInfo,
   RepoSnapshot,
+  StashItem,
+  TagItem,
   WorkingTreeStatus,
 } from "../types/git";
 
@@ -631,3 +633,27 @@ export function buildDemoCommitGraph(
 
   return { commits: allCommits, hasMore: false };
 }
+
+export const DEMO_STASHES: StashItem[] = [
+  {
+    index: 0,
+    refName: "stash@{0}",
+    branch: "feat/ERP-204-invoice-export",
+    message: "WIP: 临时暂存 PDF 导出队列重试逻辑",
+    hash: "9d4e21a098765432",
+    shortHash: "9d4e21a",
+    timestamp: now - 5400,
+  },
+];
+
+export const DEMO_TAGS: TagItem[] = [
+  {
+    name: "v2.4.0",
+    targetHash: "a81f3c2001223344",
+    shortHash: "a81f3c2",
+    isAnnotated: true,
+    tagger: "张伟",
+    message: "Release v2.4.0",
+    timestamp: now - 3600 * 18,
+  },
+];

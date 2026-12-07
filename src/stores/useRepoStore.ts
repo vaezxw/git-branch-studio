@@ -11,10 +11,13 @@ import {
   DEMO_MRS,
   DEMO_SNAPSHOT,
   DEMO_SNAPSHOT_SECOND,
+  DEMO_STASHES,
+  DEMO_TAGS,
   DEMO_WORKING_STATUS,
 } from "../mocks/demoRepo";
 import type {
   BackupSnapshot,
+  BatchBranchCleanResult,
   BatchHotfixSyncResult,
   BatchRepoOpItem,
   BranchInfo,
@@ -38,6 +41,9 @@ import type {
   RepoSummaryItem,
   SaveAccountPayload,
   ScannedRepoItem,
+  StaleBranchItem,
+  StashItem,
+  TagItem,
   WorkingTreeStatus,
 } from "../types/git";
 
@@ -86,6 +92,10 @@ export interface RepoSession {
 
   backups: BackupSnapshot[];
   loadingBackups: boolean;
+
+  stashes: StashItem[];
+  tags: TagItem[];
+  selectedStashRef: string | null;
 
   matchedAccount: PlatformAccount | null;
   remoteIdentity: RemoteRepoIdentity | null;
@@ -248,6 +258,9 @@ function createEmptySession(
     committing: false,
     backups: [],
     loadingBackups: false,
+    stashes: [],
+    tags: [],
+    selectedStashRef: null,
     matchedAccount: null,
     remoteIdentity: null,
     remoteMrs: [],
@@ -289,6 +302,9 @@ function projectSessionToTop(session: RepoSession | null) {
       committing: false,
       backups: [],
       loadingBackups: false,
+      stashes: [] as StashItem[],
+      tags: [] as TagItem[],
+      selectedStashRef: null as string | null,
       matchedAccount: null,
       remoteIdentity: null,
       remoteMrs: [],
@@ -326,6 +342,9 @@ function projectSessionToTop(session: RepoSession | null) {
     committing: session.committing,
     backups: session.backups,
     loadingBackups: session.loadingBackups,
+    stashes: session.stashes,
+    tags: session.tags,
+    selectedStashRef: session.selectedStashRef,
     matchedAccount: session.matchedAccount,
     remoteIdentity: session.remoteIdentity,
     remoteMrs: session.remoteMrs,
@@ -378,6 +397,12 @@ interface RepoState {
 
   backupsModalOpen: boolean;
 
+  cleanBranchesModalOpen: boolean;
+  createTagModalOpen: boolean;
+  createTagPresetTarget: string | null;
+  createStashModalOpen: boolean;
+  checkoutStashPrompt: { targetBranch: string; message: string } | null;
+
   /* ---- 当前激活仓库投影字段（兼容所有单仓组件） ---- */
   snapshot: RepoSnapshot | null;
   isDemoMode: boolean;
@@ -414,6 +439,10 @@ interface RepoState {
 
   backups: BackupSnapshot[];
   loadingBackups: boolean;
+
+  stashes: StashItem[];
+  tags: TagItem[];
+  selectedStashRef: string | null;
 
   matchedAccount: PlatformAccount | null;
   remoteIdentity: RemoteRepoIdentity | null;
@@ -551,6 +580,55 @@ interface RepoState {
   closeBackupsModal: () => void;
   rollbackToSnapshot: (backupRef: string, targetBranch: string) => Promise<void>;
 
+  openCleanBranchesModal: () => void;
+  closeCleanBranchesModal: () => void;
+  scanStaleBranchesAction: () => Promise<StaleBranchItem[]>;
+  deleteBranchesBatchAction: (
+    branchNames: string[],
+    force: boolean
+  ) => Promise<BatchBranchCleanResult | null>;
+
+  openCreateTagModal: (targetRef?: unknown) => void;
+  closeCreateTagModal: () => void;
+  loadTags: (targetRepoPath?: string) => Promise<void>;
+  createTagAction: (
+    tagName: string,
+    targetRef: string,
+    annotated: boolean,
+    message: string | null,
+    pushAfter: boolean
+  ) => Promise<boolean>;
+  pushTagAction: (tagName: string) => Promise<void>;
+  deleteTagAction: (tagName: string, deleteRemote: boolean) => Promise<void>;
+
+  openCreateStashModal: () => void;
+  closeCreateStashModal: () => void;
+  dismissCheckoutStashPrompt: () => void;
+  stashAndCheckoutAction: (
+    message?: string,
+    includeUntracked?: boolean
+  ) => Promise<void>;
+  loadStashes: (targetRepoPath?: string) => Promise<void>;
+  loadStashDetail: (stashRef: string) => Promise<void>;
+  loadStashFileDiff: (stashRef: string, filePath: string) => Promise<void>;
+  createStashAction: (
+    message: string | null,
+    includeUntracked: boolean
+  ) => Promise<boolean>;
+  applyStashAction: (stashRef: string, pop: boolean) => Promise<void>;
+  dropStashAction: (stashRef: string) => Promise<void>;
+
+  addToGitignoreAction: (
+    patterns: string[],
+    useLocalExclude: boolean
+  ) => Promise<void>;
+  openInFileManagerAction: (relativePath?: string | null) => Promise<void>;
+  openInTerminalAction: () => Promise<void>;
+  openInEditorAction: (
+    editor: "cursor" | "code",
+    relativePath?: string | null
+  ) => Promise<void>;
+
   openPlatformModal: () => Promise<void>;
   closePlatformModal: () => void;
   loadAccountsAndMrs: (repoPath?: string) => Promise<void>;
@@ -631,6 +709,12 @@ export const useRepoStore = create<RepoState>((set, get) => {
     rebuildResult: null,
 
     backupsModalOpen: false,
+
+    cleanBranchesModalOpen: false,
+    createTagModalOpen: false,
+    createTagPresetTarget: null,
+    createStashModalOpen: false,
+    checkoutStashPrompt: null,
 
     ...projectSessionToTop(null),
 
@@ -1228,6 +1312,8 @@ export const useRepoStore = create<RepoState>((set, get) => {
       s1.hotfixReports = DEMO_HOTFIX_REPORTS;
       s1.remoteMrs = DEMO_MRS;
       s1.workingStatus = DEMO_WORKING_STATUS;
+      s1.stashes = DEMO_STASHES;
+      s1.tags = DEMO_TAGS;
       const g1 = buildDemoCommitGraph(true);
       s1.graphCommits = g1.commits;
       s1.graphHasMore = g1.hasMore;
@@ -1466,6 +1552,9 @@ export const useRepoStore = create<RepoState>((set, get) => {
             patchSession(realPath, (s) => ({ ...s, backups: [] }));
           }
         })();
+
+        void get().loadStashes(realPath);
+        void get().loadTags(realPath);
 
         void get().loadAccountsAndMrs(realPath);
       } catch (err) {
@@ -1733,6 +1822,7 @@ export const useRepoStore = create<RepoState>((set, get) => {
 
       patchSession(path, (s) => ({
         ...s,
+        selectedStashRef: null,
         loadingCommitDetail: true,
         selectedCommitDetail: null,
         selectedFileDiff: null,
@@ -1787,6 +1877,7 @@ export const useRepoStore = create<RepoState>((set, get) => {
       if (!path || path === "__overview__") return;
       patchSession(path, (s) => ({
         ...s,
+        selectedStashRef: null,
         selectedCommitDetail: null,
         selectedFileDiff: null,
       }));
@@ -1965,6 +2056,23 @@ export const useRepoStore = create<RepoState>((set, get) => {
         );
       try {
         const res = await api.checkoutBranch(path, branchName, opId);
+        const isWorkingTreeBlocked =
+          !res.ok &&
+          (res.message.includes("Your local changes") ||
+            res.message.includes("would be overwritten") ||
+            res.message.includes("Please commit your changes or stash them"));
+
+        if (isWorkingTreeBlocked) {
+          useGitOpModalStore.getState().closeModal();
+          set({
+            checkoutStashPrompt: {
+              targetBranch: branchName,
+              message: res.message,
+            },
+          });
+          return;
+        }
+
         useGitOpModalStore.getState().finishOp(opId, {
           status: res.ok ? "success" : "error",
           message: res.message,
@@ -2509,6 +2617,388 @@ export const useRepoStore = create<RepoState>((set, get) => {
         );
       } catch (err) {
         get().pushToast("error", `删除账号失败: ${String(err)}`);
+      }
+    },
+
+    /* ================= 日常高频扩展动作 ================= */
+
+    openCleanBranchesModal: () => set({ cleanBranchesModalOpen: true }),
+    closeCleanBranchesModal: () => set({ cleanBranchesModalOpen: false }),
+
+    scanStaleBranchesAction: async () => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return [];
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) return [];
+      try {
+        return await api.scanStaleBranches(path, session.snapshot.baseBranch);
+      } catch (err) {
+        get().pushToast("error", `扫描陈旧分支失败: ${String(err)}`);
+        return [];
+      }
+    },
+
+    deleteBranchesBatchAction: async (branchNames, force) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return null;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下不支持批量清理分支");
+        return null;
+      }
+      try {
+        const res = await api.deleteBranchesBatch(path, branchNames, force);
+        if (res.deleted.length > 0) {
+          get().pushToast(
+            "success",
+            `已清理 ${res.deleted.length} 个本地分支${
+              res.backupRefs.length > 0 ? "（已自动生成安全快照）" : ""
+            }`
+          );
+          await get().openRepo(path, true, get().activeRepoPath === path);
+        }
+        if (res.failed.length > 0) {
+          get().pushToast(
+            "error",
+            `有 ${res.failed.length} 个分支未能删除，请查看详情`
+          );
+        }
+        return res;
+      } catch (err) {
+        get().pushToast("error", `批量清理分支失败: ${String(err)}`);
+        return null;
+      }
+    },
+
+    openCreateTagModal: (targetRef) => {
+      const preset =
+        typeof targetRef === "string" && targetRef.trim()
+          ? targetRef.trim()
+          : null;
+      set({
+        createTagModalOpen: true,
+        createTagPresetTarget: preset,
+      });
+    },
+    closeCreateTagModal: () =>
+      set({ createTagModalOpen: false, createTagPresetTarget: null }),
+
+    loadTags: async (targetRepoPath) => {
+      const path = targetRepoPath ?? get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) return;
+      try {
+        const tags = await api.listTags(path);
+        patchSession(path, (s) => ({ ...s, tags }));
+      } catch {
+        // 忽略读取异常
+      }
+    },
+
+    createTagAction: async (tagName, targetRef, annotated, message, pushAfter) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return false;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下不支持创建真实标签");
+        return false;
+      }
+      try {
+        const res = await api.createTag(
+          path,
+          tagName,
+          targetRef,
+          annotated,
+          message,
+          pushAfter
+        );
+        if (res.ok) {
+          get().pushToast("success", res.message);
+          set({ createTagModalOpen: false, createTagPresetTarget: null });
+          await get().loadTags(path);
+          await get().loadCommitGraph({ repoPath: path });
+          return true;
+        }
+        get().pushToast("error", res.message);
+        return false;
+      } catch (err) {
+        get().pushToast("error", `创建标签失败: ${String(err)}`);
+        return false;
+      }
+    },
+
+    pushTagAction: async (tagName) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下不支持推送标签");
+        return;
+      }
+      try {
+        const res = await api.pushTag(path, tagName);
+        get().pushToast(res.ok ? "success" : "error", res.message);
+      } catch (err) {
+        get().pushToast("error", `推送标签失败: ${String(err)}`);
+      }
+    },
+
+    deleteTagAction: async (tagName, deleteRemote) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下不支持删除标签");
+        return;
+      }
+      try {
+        const msg = await api.deleteTag(path, tagName, deleteRemote);
+        get().pushToast("success", msg);
+        await get().loadTags(path);
+        await get().loadCommitGraph({ repoPath: path });
+      } catch (err) {
+        get().pushToast("error", String(err));
+      }
+    },
+
+    openCreateStashModal: () => set({ createStashModalOpen: true }),
+    closeCreateStashModal: () => set({ createStashModalOpen: false }),
+    dismissCheckoutStashPrompt: () => set({ checkoutStashPrompt: null }),
+
+    stashAndCheckoutAction: async (message, includeUntracked = true) => {
+      const prompt = get().checkoutStashPrompt;
+      const path = get().activeRepoPath;
+      if (!prompt || !path || path === "__overview__") return;
+      set({ checkoutStashPrompt: null });
+
+      const stashMsg =
+        message?.trim() || `切换至 ${prompt.targetBranch} 前自动贮藏`;
+      const stashOk = await get().createStashAction(stashMsg, includeUntracked);
+      if (stashOk) {
+        await get().checkoutBranchAction(prompt.targetBranch);
+      }
+    },
+
+    loadStashes: async (targetRepoPath) => {
+      const path = targetRepoPath ?? get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) return;
+      try {
+        const stashes = await api.listStashes(path);
+        patchSession(path, (s) => ({ ...s, stashes }));
+      } catch {
+        // 忽略读取异常
+      }
+    },
+
+    loadStashDetail: async (stashRef) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session) return;
+
+      if (session.isDemoMode) {
+        const detail = buildDemoCommitDetail(stashRef);
+        patchSession(path, (s) => ({
+          ...s,
+          selectedStashRef: stashRef,
+          selectedCommitDetail: detail,
+          loadingCommitDetail: false,
+          selectedFileDiff:
+            detail.files.length > 0
+              ? buildDemoFileDiff(detail.files[0].path)
+              : null,
+        }));
+        return;
+      }
+
+      patchSession(path, (s) => ({
+        ...s,
+        selectedStashRef: stashRef,
+        loadingCommitDetail: true,
+        selectedCommitDetail: null,
+        selectedFileDiff: null,
+      }));
+      try {
+        const detail = await api.getStashDetail(path, stashRef);
+        patchSession(path, (s) => ({
+          ...s,
+          selectedCommitDetail: detail,
+          loadingCommitDetail: false,
+        }));
+        if (detail.files.length > 0 && get().activeRepoPath === path) {
+          void get().loadStashFileDiff(stashRef, detail.files[0].path);
+        }
+      } catch (err) {
+        patchSession(path, (s) => ({ ...s, loadingCommitDetail: false }));
+        get().pushToast("error", `读取 Stash 详情失败: ${String(err)}`);
+      }
+    },
+
+    loadStashFileDiff: async (stashRef, filePath) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session) return;
+
+      if (session.isDemoMode) {
+        patchSession(path, (s) => ({
+          ...s,
+          selectedFileDiff: buildDemoFileDiff(filePath),
+          loadingFileDiff: false,
+        }));
+        return;
+      }
+
+      patchSession(path, (s) => ({ ...s, loadingFileDiff: true }));
+      try {
+        const diff = await api.getStashFileDiff(path, stashRef, filePath);
+        patchSession(path, (s) => ({
+          ...s,
+          selectedFileDiff: diff,
+          loadingFileDiff: false,
+        }));
+      } catch (err) {
+        patchSession(path, (s) => ({ ...s, loadingFileDiff: false }));
+        get().pushToast("error", `读取 Stash 文件差异失败: ${String(err)}`);
+      }
+    },
+
+    createStashAction: async (message, includeUntracked) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return false;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下不支持创建真实 Stash");
+        return false;
+      }
+      try {
+        const res = await api.createStash(path, message, includeUntracked);
+        if (res.ok) {
+          get().pushToast("success", res.message);
+          set({ createStashModalOpen: false });
+          await get().openRepo(path, true, get().activeRepoPath === path);
+          return true;
+        }
+        get().pushToast("info", res.message);
+        return false;
+      } catch (err) {
+        get().pushToast("error", `创建 Stash 失败: ${String(err)}`);
+        return false;
+      }
+    },
+
+    applyStashAction: async (stashRef, pop) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下不支持应用 Stash");
+        return;
+      }
+      try {
+        const res = await api.applyStash(path, stashRef, pop);
+        get().pushToast(res.ok ? "success" : "error", res.message);
+        if (pop && res.ok && get().selectedStashRef === stashRef) {
+          patchSession(path, (s) => ({
+            ...s,
+            selectedStashRef: null,
+            selectedCommitDetail: null,
+            selectedFileDiff: null,
+          }));
+        }
+        await get().openRepo(path, true, get().activeRepoPath === path);
+      } catch (err) {
+        get().pushToast("error", String(err));
+      }
+    },
+
+    dropStashAction: async (stashRef) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下不支持删除 Stash");
+        return;
+      }
+      try {
+        const msg = await api.dropStash(path, stashRef);
+        get().pushToast("success", msg);
+        if (get().selectedStashRef === stashRef) {
+          patchSession(path, (s) => ({
+            ...s,
+            selectedStashRef: null,
+            selectedCommitDetail: null,
+            selectedFileDiff: null,
+          }));
+        }
+        await get().loadStashes(path);
+      } catch (err) {
+        get().pushToast("error", String(err));
+      }
+    },
+
+    addToGitignoreAction: async (patterns, useLocalExclude) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下不支持修改忽略配置");
+        return;
+      }
+      try {
+        const msg = await api.addToGitignore(path, patterns, useLocalExclude);
+        get().pushToast("success", msg);
+        await get().openRepo(path, true, get().activeRepoPath === path);
+      } catch (err) {
+        get().pushToast("error", String(err));
+      }
+    },
+
+    openInFileManagerAction: async (relativePath) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (session?.isDemoMode) {
+        get().pushToast("info", "演示路径为虚拟目录");
+        return;
+      }
+      try {
+        await api.openInFileManager(path, relativePath);
+      } catch (err) {
+        get().pushToast("error", String(err));
+      }
+    },
+
+    openInTerminalAction: async () => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (session?.isDemoMode) {
+        get().pushToast("info", "演示路径为虚拟目录");
+        return;
+      }
+      try {
+        await api.openInTerminal(path);
+      } catch (err) {
+        get().pushToast("error", String(err));
+      }
+    },
+
+    openInEditorAction: async (editor, relativePath) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (session?.isDemoMode) {
+        get().pushToast("info", "演示路径为虚拟目录");
+        return;
+      }
+      try {
+        await api.openInEditor(path, editor, relativePath);
+      } catch (err) {
+        get().pushToast("error", String(err));
       }
     },
   };

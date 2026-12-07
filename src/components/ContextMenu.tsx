@@ -2,6 +2,7 @@ import {
   Check,
   Clipboard,
   CloudDownload,
+  Code2,
   Copy,
   FolderOpen,
   GitBranchPlus,
@@ -12,6 +13,8 @@ import {
   RefreshCw,
   Scissors,
   ShieldCheck,
+  Terminal,
+  Trash2,
   Users,
 } from "lucide-react";
 import {
@@ -331,8 +334,12 @@ function buildFallbackContextItems(): ContextMenuItem[] {
     refreshRepo,
     fetchAllRemote,
     openCreateBranchModal,
+    openCleanBranchesModal,
     setActiveTab,
     openBackupsModal,
+    openInFileManagerAction,
+    openInTerminalAction,
+    openInEditorAction,
     pickAndOpenRepo,
     openHome,
   } = state;
@@ -388,6 +395,13 @@ function buildFallbackContextItems(): ContextMenuItem[] {
         icon: <GitBranchPlus className="w-3.5 h-3.5 text-emerald-400" />,
         onSelect: () => openCreateBranchModal(),
       },
+      {
+        id: "repo-clean-branches",
+        label: "清理陈旧分支...",
+        icon: <Trash2 className="w-3.5 h-3.5 text-rose-400" />,
+        disabled: isDemoMode,
+        onSelect: () => openCleanBranchesModal(),
+      },
       { type: "divider", id: "repo-div-views" },
       ...tabItems.map((t) => ({
         id: `repo-tab-${t.tab}`,
@@ -402,6 +416,34 @@ function buildFallbackContextItems(): ContextMenuItem[] {
         label: "操作快照与回滚",
         icon: <History className="w-3.5 h-3.5 text-amber-400" />,
         onSelect: () => openBackupsModal(),
+      },
+      {
+        id: "repo-open-folder",
+        label: "在资源管理器中打开",
+        icon: <FolderOpen className="w-3.5 h-3.5 text-amber-300" />,
+        disabled: isDemoMode,
+        onSelect: () => openInFileManagerAction(),
+      },
+      {
+        id: "repo-open-terminal",
+        label: "在此处打开系统终端",
+        icon: <Terminal className="w-3.5 h-3.5 text-emerald-300" />,
+        disabled: isDemoMode,
+        onSelect: () => openInTerminalAction(),
+      },
+      {
+        id: "repo-open-cursor",
+        label: "用 Cursor 打开",
+        icon: <Code2 className="w-3.5 h-3.5 text-sky-400" />,
+        disabled: isDemoMode,
+        onSelect: () => openInEditorAction("cursor"),
+      },
+      {
+        id: "repo-open-vscode",
+        label: "用 VS Code 打开",
+        icon: <Code2 className="w-3.5 h-3.5 text-blue-400" />,
+        disabled: isDemoMode,
+        onSelect: () => openInEditorAction("code"),
       },
       {
         id: "repo-copy-path",

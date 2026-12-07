@@ -60,6 +60,7 @@ const SCENARIOS: ScenarioOption[] = [
 export function CreateBranchModal() {
   const {
     snapshot,
+    tags,
     createBranchModalOpen,
     createBranchPresetBase,
     creatingBranch,
@@ -80,13 +81,23 @@ export function CreateBranchModal() {
             (b) => b.name === createBranchPresetBase && b.role !== "integration"
           )
         : undefined;
-      setBaseBranch(presetBranch ? presetBranch.name : snapshot.baseBranch);
+      const presetTag =
+        !presetBranch && createBranchPresetBase
+          ? tags.find((t) => t.name === createBranchPresetBase)
+          : undefined;
+      setBaseBranch(
+        presetBranch
+          ? presetBranch.name
+          : presetTag
+          ? presetTag.name
+          : snapshot.baseBranch
+      );
       setSlug("");
       setScenarioId("feat");
       setCheckout(true);
       setPushToRemote(false);
     }
-  }, [createBranchModalOpen, createBranchPresetBase, snapshot]);
+  }, [createBranchModalOpen, createBranchPresetBase, snapshot, tags]);
 
   if (!createBranchModalOpen || !snapshot) return null;
 
@@ -175,11 +186,18 @@ export function CreateBranchModal() {
             <ThemedSelect
               value={baseBranch}
               onChange={setBaseBranch}
-              options={snapshot.branches.map((b) => ({
-                value: b.name,
-                label: b.name,
-                badge: b.role,
-              }))}
+              options={[
+                ...snapshot.branches.map((b) => ({
+                  value: b.name,
+                  label: b.name,
+                  badge: b.role,
+                })),
+                ...tags.map((t) => ({
+                  value: t.name,
+                  label: t.name,
+                  badge: "tag",
+                })),
+              ]}
               size="md"
               mono
               className="w-full"

@@ -60,7 +60,7 @@ pub struct WorkingTreeStatus {
     pub unstaged: Vec<WorkingFileItem>,
 }
 
-fn sanitize_preview_text(raw: &[u8]) -> (String, bool, bool) {
+pub(crate) fn sanitize_preview_text(raw: &[u8]) -> (String, bool, bool) {
     let truncated = raw.len() > MAX_PREVIEW_BYTES;
     let slice = if truncated {
         &raw[..MAX_PREVIEW_BYTES]
@@ -77,7 +77,7 @@ fn sanitize_preview_text(raw: &[u8]) -> (String, bool, bool) {
     )
 }
 
-fn resolve_safe_repo_child(repo_path: &Path, relative_path: &str) -> Result<PathBuf, String> {
+pub(crate) fn resolve_safe_repo_child(repo_path: &Path, relative_path: &str) -> Result<PathBuf, String> {
     let rel = Path::new(relative_path);
     if rel.is_absolute() {
         return Err("禁止使用绝对路径".to_string());
@@ -93,7 +93,7 @@ fn resolve_safe_repo_child(repo_path: &Path, relative_path: &str) -> Result<Path
     Ok(repo_path.join(rel))
 }
 
-fn extract_new_path_from_numstat(raw: &str) -> String {
+pub(crate) fn extract_new_path_from_numstat(raw: &str) -> String {
     if let (Some(lbrace), Some(rbrace)) = (raw.find('{'), raw.rfind('}')) {
         if lbrace < rbrace {
             let inner = &raw[lbrace + 1..rbrace];

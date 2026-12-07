@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Archive,
   ArrowDownToLine,
   ArrowRightLeft,
   ArrowUpFromLine,
@@ -8,11 +9,15 @@ import {
   ChevronRight,
   Cloud,
   CloudDownload,
+  Code2,
   Copy,
+  Eraser,
   Eye,
+  EyeOff,
   FileEdit,
   Filter,
   FolderGit,
+  FolderOpen,
   GitBranch,
   GitBranchPlus,
   GitCommitHorizontal,
@@ -22,9 +27,12 @@ import {
   Minus,
   Plus,
   RotateCcw,
+  Search,
   Send,
+  Tag,
   Trash2,
   Undo2,
+  Upload,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -148,9 +156,14 @@ export function TreeWorkbenchView() {
     loadingWorkingStatus,
     committing,
     fetchingRemote,
+    stashes,
+    tags,
+    selectedStashRef,
     selectBranch,
     loadCommitDetail,
     loadCommitFileDiff,
+    loadStashDetail,
+    loadStashFileDiff,
     loadWorkingStatus,
     loadWorkingFileDiff,
     stageFilesAction,
@@ -164,6 +177,16 @@ export function TreeWorkbenchView() {
     deleteBranchAction,
     triggerMergePreview,
     openCreateBranchModal,
+    openCleanBranchesModal,
+    openCreateTagModal,
+    pushTagAction,
+    deleteTagAction,
+    openCreateStashModal,
+    applyStashAction,
+    dropStashAction,
+    addToGitignoreAction,
+    openInFileManagerAction,
+    openInEditorAction,
     openPullModal,
     pushBranch,
     loadCommitGraph,
@@ -176,9 +199,10 @@ export function TreeWorkbenchView() {
   sizesRef.current = sizes;
 
   const [panelMode, setPanelMode] = useState<"history" | "changes">("history");
+  const [treeSearch, setTreeSearch] = useState("");
   const [collapsedGroups, setCollapsedGroups] = useState<
     Record<string, boolean>
-  >({});
+  >({ "section:tags": true });
   const [activeCommitFile, setActiveCommitFile] = useState<string | null>(null);
   const [activeWorkingFile, setActiveWorkingFile] = useState<{
     path: string;
@@ -194,6 +218,8 @@ export function TreeWorkbenchView() {
     | { kind: "discard"; path: string; statusCode: string }
     | { kind: "resetHard"; hash: string; subject: string }
     | { kind: "deleteBranch"; branchName: string; hasRemote: boolean }
+    | { kind: "deleteTag"; tagName: string; hasRemote: boolean }
+    | { kind: "dropStash"; refName: string; message: string }
   >(null);
   const [deleteForce, setDeleteForce] = useState(false);
   const [deleteRemoteToo, setDeleteRemoteToo] = useState(false);
@@ -255,10 +281,18 @@ export function TreeWorkbenchView() {
     }
   }, [snapshot, loadCommitGraph]);
 
+  const treeQuery = treeSearch.trim().toLowerCase();
+
   const localBranches = useMemo(() => {
     if (!snapshot) return [];
-    return snapshot.branches.filter((b) => !b.isRemoteOnly);
-  }, [snapshot]);
+    const list = snapshot.branches.filter((b) => !b.isRemoteOnly);
+    if (!treeQuery) return list;
+    return list.filter(
+      (b) =>
+        b.name.toLowerCase().includes(treeQuery) ||
+        b.shortName.toLowerCase().includes(treeQuery)
+    );
+  }, [snapshot, treeQuery]);
 
   const localGrouped = useMemo(() => {
     return ROLE_ORDER.map((role) => ({
@@ -272,6 +306,13 @@ export function TreeWorkbenchView() {
     if (!snapshot) return [];
     const byRemote = new Map<string, RemoteBranchInfo[]>();
     for (const rb of snapshot.remoteBranches ?? []) {
+      if (
+        treeQuery &&
+        !rb.name.toLowerCase().includes(treeQuery) &&
+        !rb.shortName.toLowerCase().includes(treeQuery)
+      ) {
+        continue;
+      }
       const arr = byRemote.get(rb.remoteName) ?? [];
       arr.push(rb);
       byRemote.set(rb.remoteName, arr);
@@ -285,12 +326,33 @@ export function TreeWorkbenchView() {
     const keys = Array.from(
       new Set([...remoteMap.keys(), ...byRemote.keys()])
     );
-    return keys.map((name) => ({
-      name,
-      url: remoteMap.get(name) ?? "",
-      branches: byRemote.get(name) ?? [],
-    }));
-  }, [snapshot]);
+    return keys
+      .map((name) => ({
+        name,
+        url: remoteMap.get(name) ?? "",
+        branches: byRemote.get(name) ?? [],
+      }))
+      .filter((g) => !treeQuery || g.branches.length > 0);
+  }, [snapshot, treeQuery]);
+
+  const filteredTags = useMemo(() => {
+    if (!treeQuery) return tags;
+    return tags.filter(
+      (t) =>
+        t.name.toLowerCase().includes(treeQuery) ||
+        t.message.toLowerCase().includes(treeQuery)
+    );
+  }, [tags, treeQuery]);
+
+  const filteredStashes = useMemo(() => {
+    if (!treeQuery) return stashes;
+    return stashes.filter(
+      (s) =>
+        s.refName.toLowerCase().includes(treeQuery) ||
+        s.branch.toLowerCase().includes(treeQuery) ||
+        s.message.toLowerCase().includes(treeQuery)
+    );
+  }, [stashes, treeQuery]);
 
   useEffect(() => {
     if (selectedCommitDetail && selectedCommitDetail.files.length > 0) {
@@ -366,6 +428,10 @@ export function TreeWorkbenchView() {
       await resetBranchAction(act.hash, "hard");
     } else if (act.kind === "deleteBranch") {
       await deleteBranchAction(act.branchName, deleteForce, deleteRemoteToo);
+    } else if (act.kind === "deleteTag") {
+      await deleteTagAction(act.tagName, deleteRemoteToo);
+    } else if (act.kind === "dropStash") {
+      await dropStashAction(act.refName);
     }
   };
 
@@ -376,26 +442,59 @@ export function TreeWorkbenchView() {
         style={{ width: sizes.left }}
         className="gbs-glass-pane shrink-0 bg-[#0F141D] flex flex-col overflow-hidden select-none"
       >
-        <div className="p-2.5 border-b border-[#1E2636]">
-          <button
-            type="button"
-            onClick={handleOpenChanges}
-            className={`w-full px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer ${
-              panelMode === "changes"
-                ? "bg-cyan-500/15 border-cyan-500/50 text-cyan-200"
-                : "bg-[#121721] hover:bg-[#171F2E] border-[#1E2636] text-slate-200"
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <FileEdit className="w-4 h-4 text-amber-400" />
-              <span>工作区改动 / 提交</span>
-            </span>
-            {totalDirty > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/35">
-                {totalDirty}
+        <div className="p-2.5 border-b border-[#1E2636] space-y-2">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleOpenChanges}
+              className={`flex-1 min-w-0 px-3 py-2 rounded-lg border text-xs font-medium flex items-center justify-between transition-colors cursor-pointer ${
+                panelMode === "changes"
+                  ? "bg-cyan-500/15 border-cyan-500/50 text-cyan-200"
+                  : "bg-[#121721] hover:bg-[#171F2E] border-[#1E2636] text-slate-200"
+              }`}
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <FileEdit className="w-4 h-4 text-amber-400 shrink-0" />
+                <span className="truncate">工作区改动 / 提交</span>
               </span>
+              {totalDirty > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/35 shrink-0">
+                  {totalDirty}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={isDemoMode}
+              onClick={openCreateStashModal}
+              className="h-[34px] px-2 rounded-lg border border-[#1E2636] bg-[#121721] hover:bg-[#171F2E] disabled:opacity-40 text-cyan-300 flex items-center justify-center shrink-0 cursor-pointer"
+              title="将当前工作区改动存入 Stash 贮藏区"
+            >
+              <Archive className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={treeSearch}
+              onChange={(e) => setTreeSearch(e.target.value)}
+              placeholder="过滤分支 / 标签 / 贮藏..."
+              className="w-full rounded-lg bg-[#0B0E14] border border-[#1E2636] pl-8 pr-7 py-1.5 text-[11px] text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/60"
+            />
+            {treeSearch && (
+              <button
+                type="button"
+                onClick={() => setTreeSearch("")}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 cursor-pointer"
+                title="清空过滤"
+              >
+                <X className="w-3 h-3" />
+              </button>
             )}
-          </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-auto p-2 space-y-3 text-xs">
@@ -407,7 +506,7 @@ export function TreeWorkbenchView() {
                 onClick={() => toggleGroup("section:local")}
                 className="flex items-center gap-1.5 hover:text-slate-200 cursor-pointer"
               >
-                {collapsedGroups["section:local"] ? (
+                {collapsedGroups["section:local"] && !treeQuery ? (
                   <ChevronRight className="w-3.5 h-3.5" />
                 ) : (
                   <ChevronDown className="w-3.5 h-3.5" />
@@ -416,20 +515,31 @@ export function TreeWorkbenchView() {
                 <span>本地分支 ({localBranches.length})</span>
               </button>
 
-              <button
-                type="button"
-                onClick={openCreateBranchModal}
-                className="p-0.5 rounded hover:bg-[#1E2738] text-cyan-400 cursor-pointer"
-                title="新建本地分支"
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
+              <div className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  disabled={isDemoMode}
+                  onClick={openCleanBranchesModal}
+                  className="p-0.5 rounded hover:bg-[#1E2738] disabled:opacity-40 text-slate-400 hover:text-rose-300 cursor-pointer"
+                  title="扫描并清理已合入或远端已删除的陈旧分支"
+                >
+                  <Eraser className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={openCreateBranchModal}
+                  className="p-0.5 rounded hover:bg-[#1E2738] text-cyan-400 cursor-pointer"
+                  title="新建本地分支"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
 
-            {!collapsedGroups["section:local"] &&
+            {(!collapsedGroups["section:local"] || !!treeQuery) &&
               localGrouped.map((group) => {
                 const groupKey = `local:${group.role}`;
-                const collapsed = !!collapsedGroups[groupKey];
+                const collapsed = !treeQuery && !!collapsedGroups[groupKey];
                 return (
                   <div key={groupKey} className="space-y-0.5 pl-1">
                     <button
@@ -930,6 +1040,264 @@ export function TreeWorkbenchView() {
                 })
               ))}
           </div>
+
+          {/* 标签 (Tags) */}
+          <div className="space-y-1 pt-2 border-t border-[#1A2130]">
+            <div className="px-2 py-1 flex items-center justify-between text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+              <button
+                type="button"
+                onClick={() => toggleGroup("section:tags")}
+                className="flex items-center gap-1.5 hover:text-slate-200 cursor-pointer"
+              >
+                {collapsedGroups["section:tags"] && !treeQuery ? (
+                  <ChevronRight className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+                <Tag className="w-3.5 h-3.5 text-amber-400" />
+                <span>标签 ({filteredTags.length})</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isDemoMode}
+                onClick={() => openCreateTagModal()}
+                className="p-0.5 rounded hover:bg-[#1E2738] disabled:opacity-40 text-amber-300 cursor-pointer"
+                title="基于当前分支或选中提交新建标签"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {(!collapsedGroups["section:tags"] || !!treeQuery) &&
+              (filteredTags.length === 0 ? (
+                <div className="px-4 py-1.5 text-[11px] text-slate-500">
+                  {treeQuery ? "无匹配标签" : "暂无 Git 标签"}
+                </div>
+              ) : (
+                filteredTags.map((t) => {
+                  const hasRemote =
+                    (snapshot.remotes?.length ?? 0) > 0 ||
+                    Boolean(snapshot.remoteUrl);
+                  return (
+                    <div
+                      key={t.name}
+                      onClick={() => {
+                        setPanelMode("history");
+                        void loadCommitDetail(t.targetHash);
+                      }}
+                      onContextMenu={(e) => {
+                        openMenu(e, [
+                          { type: "header", id: "tag-hdr", label: t.name },
+                          {
+                            id: "tag-locate",
+                            label: "查看指向的提交详情",
+                            icon: <Eye className="w-3.5 h-3.5 text-cyan-400" />,
+                            onSelect: () => {
+                              setPanelMode("history");
+                              void loadCommitDetail(t.targetHash);
+                            },
+                          },
+                          ...(hasRemote
+                            ? [
+                                {
+                                  id: "tag-push",
+                                  label: "推送标签到远端",
+                                  icon: (
+                                    <Upload className="w-3.5 h-3.5 text-emerald-400" />
+                                  ),
+                                  disabled: isDemoMode,
+                                  onSelect: () => pushTagAction(t.name),
+                                },
+                              ]
+                            : []),
+                          {
+                            id: "tag-new-branch",
+                            label: "基于此标签新建分支...",
+                            icon: (
+                              <GitBranchPlus className="w-3.5 h-3.5 text-sky-400" />
+                            ),
+                            onSelect: () => openCreateBranchModal(t.name),
+                          },
+                          { type: "divider", id: "tag-div-1" },
+                          {
+                            id: "tag-copy-name",
+                            label: "复制标签名称",
+                            icon: <Copy className="w-3.5 h-3.5 text-slate-400" />,
+                            onSelect: () =>
+                              copyTextToClipboard(
+                                t.name,
+                                `已复制标签名: ${t.name}`
+                              ),
+                          },
+                          {
+                            id: "tag-copy-hash",
+                            label: `复制目标 Hash (${t.shortHash})`,
+                            icon: <Copy className="w-3.5 h-3.5 text-slate-400" />,
+                            onSelect: () =>
+                              copyTextToClipboard(
+                                t.targetHash,
+                                "已复制目标 Commit Hash"
+                              ),
+                          },
+                          { type: "divider", id: "tag-div-2" },
+                          {
+                            id: "tag-delete",
+                            label: "删除标签...",
+                            icon: <Trash2 className="w-3.5 h-3.5 text-rose-400" />,
+                            danger: true,
+                            disabled: isDemoMode,
+                            onSelect: () => {
+                              setDeleteRemoteToo(false);
+                              setConfirmAction({
+                                kind: "deleteTag",
+                                tagName: t.name,
+                                hasRemote,
+                              });
+                            },
+                          },
+                        ]);
+                      }}
+                      className="group pl-5 pr-2 py-1.5 rounded-md flex items-center justify-between gap-1.5 hover:bg-[#141B29] text-slate-300 cursor-pointer transition-colors"
+                      title={t.message ? `${t.name} · ${t.message}` : t.name}
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <Tag className="w-3 h-3 text-amber-400 shrink-0" />
+                        <span className="font-mono-code truncate">{t.name}</span>
+                      </span>
+                      <span className="text-[10px] font-mono-code text-slate-500 shrink-0">
+                        {t.shortHash}
+                      </span>
+                    </div>
+                  );
+                })
+              ))}
+          </div>
+
+          {/* 贮藏区 (Stashes) */}
+          <div className="space-y-1 pt-2 border-t border-[#1A2130]">
+            <div className="px-2 py-1 flex items-center justify-between text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+              <button
+                type="button"
+                onClick={() => toggleGroup("section:stashes")}
+                className="flex items-center gap-1.5 hover:text-slate-200 cursor-pointer"
+              >
+                {collapsedGroups["section:stashes"] && !treeQuery ? (
+                  <ChevronRight className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+                <Archive className="w-3.5 h-3.5 text-violet-400" />
+                <span>贮藏区 ({filteredStashes.length})</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isDemoMode}
+                onClick={openCreateStashModal}
+                className="p-0.5 rounded hover:bg-[#1E2738] disabled:opacity-40 text-violet-300 cursor-pointer"
+                title="贮藏当前工作区改动"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {(!collapsedGroups["section:stashes"] || !!treeQuery) &&
+              (filteredStashes.length === 0 ? (
+                <div className="px-4 py-1.5 text-[11px] text-slate-500">
+                  {treeQuery ? "无匹配贮藏记录" : "暂无 Stash 贮藏记录"}
+                </div>
+              ) : (
+                filteredStashes.map((st) => {
+                  const isStashSelected =
+                    panelMode === "history" && selectedStashRef === st.refName;
+                  return (
+                    <div
+                      key={st.refName}
+                      onClick={() => {
+                        setPanelMode("history");
+                        void loadStashDetail(st.refName);
+                      }}
+                      onContextMenu={(e) => {
+                        openMenu(e, [
+                          {
+                            type: "header",
+                            id: "st-hdr",
+                            label: `${st.refName} · ${st.branch}`,
+                          },
+                          {
+                            id: "st-view",
+                            label: "查看贮藏改动与 Diff",
+                            icon: <Eye className="w-3.5 h-3.5 text-cyan-400" />,
+                            onSelect: () => {
+                              setPanelMode("history");
+                              void loadStashDetail(st.refName);
+                            },
+                          },
+                          { type: "divider", id: "st-div-1" },
+                          {
+                            id: "st-apply",
+                            label: "应用并保留 (Apply)",
+                            icon: (
+                              <ArrowDownToLine className="w-3.5 h-3.5 text-emerald-400" />
+                            ),
+                            disabled: isDemoMode,
+                            onSelect: () => applyStashAction(st.refName, false),
+                          },
+                          {
+                            id: "st-pop",
+                            label: "弹出并删除 (Pop)",
+                            icon: (
+                              <ArrowUpFromLine className="w-3.5 h-3.5 text-cyan-400" />
+                            ),
+                            disabled: isDemoMode,
+                            onSelect: () => applyStashAction(st.refName, true),
+                          },
+                          { type: "divider", id: "st-div-2" },
+                          {
+                            id: "st-copy",
+                            label: "复制 Stash 引用",
+                            icon: <Copy className="w-3.5 h-3.5 text-slate-400" />,
+                            onSelect: () =>
+                              copyTextToClipboard(
+                                st.refName,
+                                `已复制 ${st.refName}`
+                              ),
+                          },
+                          {
+                            id: "st-drop",
+                            label: "删除贮藏记录 (Drop)...",
+                            icon: <Trash2 className="w-3.5 h-3.5 text-rose-400" />,
+                            danger: true,
+                            disabled: isDemoMode,
+                            onSelect: () =>
+                              setConfirmAction({
+                                kind: "dropStash",
+                                refName: st.refName,
+                                message: st.message,
+                              }),
+                          },
+                        ]);
+                      }}
+                      className={`group pl-5 pr-2 py-1.5 rounded-md flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${
+                        isStashSelected
+                          ? "bg-[#192438] text-cyan-200 border border-cyan-500/35"
+                          : "hover:bg-[#141B29] text-slate-300 border border-transparent"
+                      }`}
+                      title={`${st.refName} (${st.branch}) · ${st.message}`}
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <Archive className="w-3 h-3 text-violet-400 shrink-0" />
+                        <span className="truncate">{st.message}</span>
+                      </span>
+                      <span className="text-[10px] font-mono-code text-slate-500 shrink-0">
+                        #{st.index}
+                      </span>
+                    </div>
+                  );
+                })
+              ))}
+          </div>
         </div>
       </aside>
 
@@ -1022,6 +1390,28 @@ export function TreeWorkbenchView() {
                                   "已复制文件路径"
                                 ),
                             },
+                            ...(!isDemoMode
+                              ? [
+                                  {
+                                    id: "sf-open-folder",
+                                    label: "在资源管理器中显示",
+                                    icon: (
+                                      <FolderOpen className="w-3.5 h-3.5 text-amber-300" />
+                                    ),
+                                    onSelect: () =>
+                                      openInFileManagerAction(item.path),
+                                  },
+                                  {
+                                    id: "sf-open-cursor",
+                                    label: "用 Cursor 打开",
+                                    icon: (
+                                      <Code2 className="w-3.5 h-3.5 text-sky-400" />
+                                    ),
+                                    onSelect: () =>
+                                      openInEditorAction("cursor", item.path),
+                                  },
+                                ]
+                              : []),
                           ]);
                         }}
                         className={`group px-3.5 py-2 flex items-center justify-between gap-2 cursor-pointer ${
@@ -1096,6 +1486,11 @@ export function TreeWorkbenchView() {
                         onContextMenu={(e) => {
                           const fileName =
                             item.path.split(/[/\\]/).pop() || item.path;
+                          const dotIdx = fileName.lastIndexOf(".");
+                          const extPattern =
+                            dotIdx > 0 && dotIdx < fileName.length - 1
+                              ? `*${fileName.slice(dotIdx)}`
+                              : null;
                           openMenu(e, [
                             { type: "header", id: "uf-hdr", label: fileName },
                             {
@@ -1124,6 +1519,41 @@ export function TreeWorkbenchView() {
                                 void loadWorkingFileDiff(item.path, false);
                               },
                             },
+                            { type: "divider", id: "uf-div-ignore" },
+                            {
+                              id: "uf-ignore-file",
+                              label: "加入 .gitignore（忽略此文件）",
+                              icon: (
+                                <EyeOff className="w-3.5 h-3.5 text-amber-400" />
+                              ),
+                              disabled: isDemoMode,
+                              onSelect: () =>
+                                addToGitignoreAction([item.path], false),
+                            },
+                            ...(extPattern
+                              ? [
+                                  {
+                                    id: "uf-ignore-ext",
+                                    label: `加入 .gitignore（忽略所有 ${extPattern}）`,
+                                    icon: (
+                                      <EyeOff className="w-3.5 h-3.5 text-amber-400" />
+                                    ),
+                                    disabled: isDemoMode,
+                                    onSelect: () =>
+                                      addToGitignoreAction([extPattern], false),
+                                  },
+                                ]
+                              : []),
+                            {
+                              id: "uf-ignore-local",
+                              label: "仅本地排除 (.git/info/exclude)",
+                              icon: (
+                                <EyeOff className="w-3.5 h-3.5 text-slate-400" />
+                              ),
+                              disabled: isDemoMode,
+                              onSelect: () =>
+                                addToGitignoreAction([item.path], true),
+                            },
                             { type: "divider", id: "uf-div-1" },
                             {
                               id: "uf-copy-path",
@@ -1135,6 +1565,28 @@ export function TreeWorkbenchView() {
                                   "已复制文件路径"
                                 ),
                             },
+                            ...(!isDemoMode
+                              ? [
+                                  {
+                                    id: "uf-open-folder",
+                                    label: "在资源管理器中显示",
+                                    icon: (
+                                      <FolderOpen className="w-3.5 h-3.5 text-amber-300" />
+                                    ),
+                                    onSelect: () =>
+                                      openInFileManagerAction(item.path),
+                                  },
+                                  {
+                                    id: "uf-open-cursor",
+                                    label: "用 Cursor 打开",
+                                    icon: (
+                                      <Code2 className="w-3.5 h-3.5 text-sky-400" />
+                                    ),
+                                    onSelect: () =>
+                                      openInEditorAction("cursor", item.path),
+                                  },
+                                ]
+                              : []),
                             { type: "divider", id: "uf-div-2" },
                             {
                               id: "uf-discard",
@@ -1301,8 +1753,15 @@ export function TreeWorkbenchView() {
                 <div className="px-4 py-2.5 border-b border-[#1E2636] bg-[#121721] shrink-0">
                   <div className="flex flex-wrap items-start justify-between gap-2.5">
                     <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="text-xs font-semibold text-slate-100 break-words">
-                        {selectedCommitDetail.subject}
+                      <div className="flex items-center gap-2">
+                        {selectedStashRef && (
+                          <span className="px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 border border-violet-500/35 font-mono-code text-[10px] shrink-0">
+                            {selectedStashRef}
+                          </span>
+                        )}
+                        <div className="text-xs font-semibold text-slate-100 break-words">
+                          {selectedCommitDetail.subject}
+                        </div>
                       </div>
                       {selectedCommitDetail.body && (
                         <pre className="text-[11px] text-slate-400 whitespace-pre-wrap font-sans">
@@ -1321,7 +1780,61 @@ export function TreeWorkbenchView() {
                       </div>
                     </div>
 
+                    {selectedStashRef ? (
+                      <div className="flex items-center gap-1.5 shrink-0 text-xs">
+                        <button
+                          type="button"
+                          disabled={isDemoMode}
+                          onClick={() =>
+                            void applyStashAction(selectedStashRef, false)
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-40 border border-emerald-500/35 text-emerald-200 cursor-pointer whitespace-nowrap"
+                        >
+                          <ArrowDownToLine className="w-3.5 h-3.5" />
+                          <span>Apply 应用</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isDemoMode}
+                          onClick={() =>
+                            void applyStashAction(selectedStashRef, true)
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-cyan-500/15 hover:bg-cyan-500/25 disabled:opacity-40 border border-cyan-500/35 text-cyan-200 cursor-pointer whitespace-nowrap"
+                        >
+                          <ArrowUpFromLine className="w-3.5 h-3.5" />
+                          <span>Pop 弹出</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isDemoMode}
+                          onClick={() =>
+                            setConfirmAction({
+                              kind: "dropStash",
+                              refName: selectedStashRef,
+                              message: selectedCommitDetail.subject,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-500/15 hover:bg-rose-500/25 disabled:opacity-40 border border-rose-500/35 text-rose-200 cursor-pointer whitespace-nowrap"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Drop</span>
+                        </button>
+                      </div>
+                    ) : (
                     <div className="flex items-center gap-1.5 shrink-0 relative text-xs">
+                      <button
+                        type="button"
+                        disabled={isDemoMode}
+                        onClick={() =>
+                          openCreateTagModal(selectedCommitDetail.hash)
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#161D2B] hover:bg-[#1E2738] disabled:opacity-40 border border-[#263147] text-amber-200 cursor-pointer whitespace-nowrap"
+                        title="在此提交节点创建 Tag 标签"
+                      >
+                        <Tag className="w-3.5 h-3.5 text-amber-400" />
+                        <span>打标签</span>
+                      </button>
+
                       <button
                         type="button"
                         onClick={() =>
@@ -1404,6 +1917,7 @@ export function TreeWorkbenchView() {
                         </div>
                       )}
                     </div>
+                    )}
                   </div>
                 </div>
 
@@ -1430,10 +1944,14 @@ export function TreeWorkbenchView() {
                               type="button"
                               onClick={() => {
                                 setActiveCommitFile(f.path);
-                                void loadCommitFileDiff(
-                                  selectedCommitDetail.hash,
-                                  f.path
-                                );
+                                if (selectedStashRef) {
+                                  void loadStashFileDiff(selectedStashRef, f.path);
+                                } else {
+                                  void loadCommitFileDiff(
+                                    selectedCommitDetail.hash,
+                                    f.path
+                                  );
+                                }
                               }}
                               onContextMenu={(e) => {
                                 const fileName =
@@ -1448,10 +1966,17 @@ export function TreeWorkbenchView() {
                                     ),
                                     onSelect: () => {
                                       setActiveCommitFile(f.path);
-                                      void loadCommitFileDiff(
-                                        selectedCommitDetail.hash,
-                                        f.path
-                                      );
+                                      if (selectedStashRef) {
+                                        void loadStashFileDiff(
+                                          selectedStashRef,
+                                          f.path
+                                        );
+                                      } else {
+                                        void loadCommitFileDiff(
+                                          selectedCommitDetail.hash,
+                                          f.path
+                                        );
+                                      }
                                     },
                                   },
                                   {
@@ -1466,6 +1991,28 @@ export function TreeWorkbenchView() {
                                         "已复制文件路径"
                                       ),
                                   },
+                                  ...(!isDemoMode
+                                    ? [
+                                        {
+                                          id: "cf-open-folder",
+                                          label: "在资源管理器中显示",
+                                          icon: (
+                                            <FolderOpen className="w-3.5 h-3.5 text-amber-300" />
+                                          ),
+                                          onSelect: () =>
+                                            openInFileManagerAction(f.path),
+                                        },
+                                        {
+                                          id: "cf-open-cursor",
+                                          label: "用 Cursor 打开",
+                                          icon: (
+                                            <Code2 className="w-3.5 h-3.5 text-sky-400" />
+                                          ),
+                                          onSelect: () =>
+                                            openInEditorAction("cursor", f.path),
+                                        },
+                                      ]
+                                    : []),
                                 ]);
                               }}
                               className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
@@ -1536,6 +2083,10 @@ export function TreeWorkbenchView() {
                     ? "确认丢弃工作区修改"
                     : confirmAction.kind === "resetHard"
                     ? "确认执行 Hard 硬重置"
+                    : confirmAction.kind === "deleteTag"
+                    ? "确认删除标签"
+                    : confirmAction.kind === "dropStash"
+                    ? "确认删除贮藏记录"
                     : "确认删除分支"}
                 </span>
               </h4>
@@ -1610,6 +2161,45 @@ export function TreeWorkbenchView() {
                     </label>
                   )}
                 </div>
+              )}
+
+              {confirmAction.kind === "deleteTag" && (
+                <div className="space-y-3">
+                  <p>
+                    确定要删除本地标签{" "}
+                    <code className="font-mono-code text-rose-300">
+                      {confirmAction.tagName}
+                    </code>
+                    ？
+                  </p>
+                  {confirmAction.hasRemote && (
+                    <label className="flex items-center gap-2 cursor-pointer text-rose-300">
+                      <input
+                        type="checkbox"
+                        checked={deleteRemoteToo}
+                        onChange={(e) => setDeleteRemoteToo(e.target.checked)}
+                        className="accent-rose-500"
+                      />
+                      <span>同时删除远端标签 {confirmAction.tagName}</span>
+                    </label>
+                  )}
+                </div>
+              )}
+
+              {confirmAction.kind === "dropStash" && (
+                <p>
+                  确定要永久删除贮藏记录{" "}
+                  <code className="font-mono-code text-rose-300">
+                    {confirmAction.refName}
+                  </code>
+                  ？
+                  <span className="block mt-1.5 text-slate-400 truncate">
+                    {confirmAction.message}
+                  </span>
+                  <span className="block mt-2 text-amber-300">
+                    注意：该 Stash 中尚未应用的代码改动将被直接丢弃，无法找回。
+                  </span>
+                </p>
               )}
             </div>
 

@@ -1,5 +1,6 @@
 use gbs_core::git::analyzer;
 use gbs_core::git::executor::{GitExecutor, GitOpResult, GitProgressEvent, ProgressSink, SharedProgressSink};
+use gbs_core::git::extras;
 use gbs_core::git::operations;
 use gbs_core::git::workbench::{self, PullBranchOptions};
 use gbs_core::git::worktree::RepoLockRegistry;
@@ -592,6 +593,238 @@ pub async fn dispatch_rpc_method(ctx: &RpcContext, method: &str, params: Value) 
                     &p.branch_name,
                     p.force,
                     p.delete_remote,
+                )
+                .await?,
+            )
+        }
+        "add_to_gitignore" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                patterns: Vec<String>,
+                use_local_exclude: bool,
+            }
+            let p: P = parse_params(params)?;
+            to_json(
+                extras::add_to_gitignore(&ctx.locks, &p.repo_path, &p.patterns, p.use_local_exclude)
+                    .await?,
+            )
+        }
+        "open_in_file_manager" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                relative_path: Option<String>,
+            }
+            let p: P = parse_params(params)?;
+            extras::open_in_file_manager(&p.repo_path, p.relative_path.as_deref()).await?;
+            Ok(Value::Null)
+        }
+        "open_in_terminal" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+            }
+            let p: P = parse_params(params)?;
+            extras::open_in_terminal(&p.repo_path).await?;
+            Ok(Value::Null)
+        }
+        "open_in_editor" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                relative_path: Option<String>,
+                editor: String,
+            }
+            let p: P = parse_params(params)?;
+            extras::open_in_editor(&p.repo_path, p.relative_path.as_deref(), &p.editor).await?;
+            Ok(Value::Null)
+        }
+        "scan_stale_branches" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                base_branch: Option<String>,
+            }
+            let p: P = parse_params(params)?;
+            to_json(extras::scan_stale_branches(&p.repo_path, p.base_branch.as_deref()).await?)
+        }
+        "delete_branches_batch" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                branch_names: Vec<String>,
+                force: bool,
+            }
+            let p: P = parse_params(params)?;
+            to_json(
+                extras::delete_branches_batch(&ctx.locks, &p.repo_path, &p.branch_names, p.force)
+                    .await?,
+            )
+        }
+        "list_stashes" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+            }
+            let p: P = parse_params(params)?;
+            to_json(extras::list_stashes(&p.repo_path).await?)
+        }
+        "get_stash_detail" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                stash_ref: String,
+            }
+            let p: P = parse_params(params)?;
+            to_json(extras::get_stash_detail(&p.repo_path, &p.stash_ref).await?)
+        }
+        "get_stash_file_diff" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                stash_ref: String,
+                file_path: String,
+            }
+            let p: P = parse_params(params)?;
+            to_json(extras::get_stash_file_diff(&p.repo_path, &p.stash_ref, &p.file_path).await?)
+        }
+        "create_stash" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                message: Option<String>,
+                include_untracked: bool,
+            }
+            let p: P = parse_params(params)?;
+            to_json(
+                extras::create_stash(
+                    &ctx.locks,
+                    &p.repo_path,
+                    p.message.as_deref(),
+                    p.include_untracked,
+                )
+                .await?,
+            )
+        }
+        "apply_stash" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                stash_ref: String,
+                pop: bool,
+            }
+            let p: P = parse_params(params)?;
+            to_json(extras::apply_stash(&ctx.locks, &p.repo_path, &p.stash_ref, p.pop).await?)
+        }
+        "drop_stash" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                stash_ref: String,
+            }
+            let p: P = parse_params(params)?;
+            to_json(extras::drop_stash(&ctx.locks, &p.repo_path, &p.stash_ref).await?)
+        }
+        "list_tags" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+            }
+            let p: P = parse_params(params)?;
+            to_json(extras::list_tags(&p.repo_path).await?)
+        }
+        "create_tag" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                tag_name: String,
+                target_ref: String,
+                annotated: bool,
+                message: Option<String>,
+                push_after: bool,
+            }
+            let p: P = parse_params(params)?;
+            to_json(
+                extras::create_tag(
+                    &ctx.locks,
+                    &p.repo_path,
+                    &p.tag_name,
+                    &p.target_ref,
+                    p.annotated,
+                    p.message.as_deref(),
+                    p.push_after,
+                )
+                .await?,
+            )
+        }
+        "push_tag" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                tag_name: String,
+                remote_name: Option<String>,
+            }
+            let p: P = parse_params(params)?;
+            to_json(
+                extras::push_tag(
+                    &ctx.locks,
+                    &p.repo_path,
+                    &p.tag_name,
+                    p.remote_name.as_deref(),
+                )
+                .await?,
+            )
+        }
+        "delete_tag" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                tag_name: String,
+                delete_remote: bool,
+            }
+            let p: P = parse_params(params)?;
+            to_json(
+                extras::delete_tag(&ctx.locks, &p.repo_path, &p.tag_name, p.delete_remote)
+                    .await?,
+            )
+        }
+        "collect_multi_repo_commits" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_paths: Vec<String>,
+                author: Option<String>,
+                since_ts: i64,
+                until_ts: i64,
+                exclude_merges: bool,
+                all_branches: bool,
+            }
+            let p: P = parse_params(params)?;
+            to_json(
+                extras::collect_multi_repo_commits(
+                    p.repo_paths,
+                    p.author,
+                    p.since_ts,
+                    p.until_ts,
+                    p.exclude_merges,
+                    p.all_branches,
                 )
                 .await?,
             )

@@ -4,19 +4,23 @@ import {
   ChevronLeft,
   ChevronRight,
   CloudDownload,
+  Code2,
   Copy,
   FolderGit2,
+  FolderOpen,
   GitBranch,
   Home,
   LayoutGrid,
   Loader2,
   Plus,
   RefreshCw,
+  Terminal,
   X,
   XCircle,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import * as api from "../api/tauri";
 import { useRepoStore } from "../stores/useRepoStore";
 import { copyTextToClipboard, useContextMenuStore } from "./ContextMenu";
 import { ThemeSwitcher } from "./ThemeSwitcher";
@@ -48,6 +52,7 @@ export function RepoTabBar() {
     pickAndOpenRepo,
     refreshRepo,
     fetchAllRemote,
+    pushToast,
   } = useRepoStore();
   const openMenu = useContextMenuStore((s) => s.openMenu);
 
@@ -253,6 +258,37 @@ export function RepoTabBar() {
                         ]
                       : []),
                     { type: "divider", id: "tab-div-1" },
+                    ...(!isDemo
+                      ? [
+                          {
+                            id: "tab-open-folder",
+                            label: "在资源管理器中打开",
+                            icon: <FolderOpen className="w-3.5 h-3.5 text-amber-300" />,
+                            onSelect: () =>
+                              api
+                                .openInFileManager(path)
+                                .catch((err) => pushToast("error", String(err))),
+                          },
+                          {
+                            id: "tab-open-terminal",
+                            label: "在此处打开系统终端",
+                            icon: <Terminal className="w-3.5 h-3.5 text-emerald-300" />,
+                            onSelect: () =>
+                              api
+                                .openInTerminal(path)
+                                .catch((err) => pushToast("error", String(err))),
+                          },
+                          {
+                            id: "tab-open-cursor",
+                            label: "用 Cursor 打开",
+                            icon: <Code2 className="w-3.5 h-3.5 text-sky-400" />,
+                            onSelect: () =>
+                              api
+                                .openInEditor(path, "cursor")
+                                .catch((err) => pushToast("error", String(err))),
+                          },
+                        ]
+                      : []),
                     {
                       id: "tab-copy-path",
                       label: "复制仓库路径",

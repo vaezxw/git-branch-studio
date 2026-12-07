@@ -238,6 +238,7 @@ export function CommitGraphPanel({
     triggerMergePreview,
     revertCommitAction,
     resetBranchAction,
+    openCreateTagModal,
   } = useRepoStore();
   const openMenu = useContextMenuStore((s) => s.openMenu);
 
@@ -441,6 +442,12 @@ export function CommitGraphPanel({
                         label: "查看提交详情",
                         icon: <Eye className="w-3.5 h-3.5 text-cyan-400" />,
                         onSelect: () => loadCommitDetail(commit.hash),
+                      },
+                      {
+                        id: "cm-create-tag",
+                        label: "基于此提交创建标签...",
+                        icon: <Tag className="w-3.5 h-3.5 text-amber-400" />,
+                        onSelect: () => openCreateTagModal(commit.hash),
                       },
                       { type: "divider", id: "cm-div-1" },
                       {

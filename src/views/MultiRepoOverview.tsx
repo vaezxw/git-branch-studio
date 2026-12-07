@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   CloudDownload,
   ExternalLink,
+  FileText,
   FolderGit2,
   FolderOpen,
   FolderSearch,
@@ -19,6 +20,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { ThemedSelect } from "../components/ThemedSelect";
+import { WorkReportModal } from "../components/WorkReportModal";
 import { useRepoStore } from "../stores/useRepoStore";
 
 function basename(path: string): string {
@@ -74,6 +76,7 @@ export function MultiRepoOverview() {
 
   const [batchDeleteModalOpen, setBatchDeleteModalOpen] = useState(false);
   const [batchDeleting, setBatchDeleting] = useState(false);
+  const [workReportModalOpen, setWorkReportModalOpen] = useState(false);
 
   const displayedPaths = useMemo(() => {
     const base =
@@ -344,6 +347,20 @@ export function MultiRepoOverview() {
                 }`}
               />
               <span>{summariesRefreshing ? "校准中..." : "刷新状态"}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={displayedPaths.length === 0}
+              onClick={() => setWorkReportModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#161D2B] hover:bg-[#1E2738] disabled:opacity-40 border border-[#263147] text-emerald-200 cursor-pointer"
+              title="按日期与作者汇总多个仓库的提交记录，一键生成工作日报/周报"
+            >
+              <FileText className="w-3.5 h-3.5 text-emerald-400" />
+              <span>
+                提交汇总 / 日报
+                {selectedPaths.size > 0 ? ` (${selectedPaths.size})` : ""}
+              </span>
             </button>
 
             <button
@@ -982,6 +999,14 @@ export function MultiRepoOverview() {
           </div>
         </div>
       )}
+
+      <WorkReportModal
+        open={workReportModalOpen}
+        repoPaths={
+          selectedPaths.size > 0 ? Array.from(selectedPaths) : displayedPaths
+        }
+        onClose={() => setWorkReportModalOpen(false)}
+      />
     </div>
   );
 }

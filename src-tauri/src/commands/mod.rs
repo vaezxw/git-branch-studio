@@ -3,6 +3,9 @@ use gbs_core::git::analyzer::{
     ScannedRepoItem,
 };
 use gbs_core::git::executor::{GitExecutor, GitOpResult, GitProgressEvent, ProgressSink, SharedProgressSink};
+use gbs_core::git::extras::{
+    self, BatchBranchCleanResult, MultiRepoCommitReport, StaleBranchItem, StashItem, TagItem,
+};
 use gbs_core::git::operations::{
     self, BackupSnapshot, BatchHotfixSyncResult, BatchRepoOpItem, MergeExecuteResult,
     RebuildTestResult,
@@ -869,4 +872,174 @@ pub async fn uninstall_client(app: AppHandle, clear_user_data: bool) -> Result<S
     });
 
     Ok("已启动系统卸载向导，客户端将在释放文件锁后自动关闭。".to_string())
+}
+
+/* ================= Phase 4: 忽略规则 / 外部工具 / 陈旧分支 / Stash / Tag ================= */
+
+#[tauri::command]
+pub async fn add_to_gitignore(
+    locks: State<'_, RepoLockRegistry>,
+    repo_path: String,
+    patterns: Vec<String>,
+    use_local_exclude: bool,
+) -> Result<String, String> {
+    extras::add_to_gitignore(&locks, &repo_path, &patterns, use_local_exclude).await
+}
+
+#[tauri::command]
+pub async fn open_in_file_manager(
+    repo_path: String,
+    relative_path: Option<String>,
+) -> Result<(), String> {
+    extras::open_in_file_manager(&repo_path, relative_path.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn open_in_terminal(repo_path: String) -> Result<(), String> {
+    extras::open_in_terminal(&repo_path).await
+}
+
+#[tauri::command]
+pub async fn open_in_editor(
+    repo_path: String,
+    relative_path: Option<String>,
+    editor: String,
+) -> Result<(), String> {
+    extras::open_in_editor(&repo_path, relative_path.as_deref(), &editor).await
+}
+
+#[tauri::command]
+pub async fn scan_stale_branches(
+    repo_path: String,
+    base_branch: Option<String>,
+) -> Result<Vec<StaleBranchItem>, String> {
+    extras::scan_stale_branches(&repo_path, base_branch.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn delete_branches_batch(
+    locks: State<'_, RepoLockRegistry>,
+    repo_path: String,
+    branch_names: Vec<String>,
+    force: bool,
+) -> Result<BatchBranchCleanResult, String> {
+    extras::delete_branches_batch(&locks, &repo_path, &branch_names, force).await
+}
+
+#[tauri::command]
+pub async fn list_stashes(repo_path: String) -> Result<Vec<StashItem>, String> {
+    extras::list_stashes(&repo_path).await
+}
+
+#[tauri::command]
+pub async fn get_stash_detail(
+    repo_path: String,
+    stash_ref: String,
+) -> Result<CommitDetail, String> {
+    extras::get_stash_detail(&repo_path, &stash_ref).await
+}
+
+#[tauri::command]
+pub async fn get_stash_file_diff(
+    repo_path: String,
+    stash_ref: String,
+    file_path: String,
+) -> Result<FileDiffView, String> {
+    extras::get_stash_file_diff(&repo_path, &stash_ref, &file_path).await
+}
+
+#[tauri::command]
+pub async fn create_stash(
+    locks: State<'_, RepoLockRegistry>,
+    repo_path: String,
+    message: Option<String>,
+    include_untracked: bool,
+) -> Result<GitOpResult, String> {
+    extras::create_stash(&locks, &repo_path, message.as_deref(), include_untracked).await
+}
+
+#[tauri::command]
+pub async fn apply_stash(
+    locks: State<'_, RepoLockRegistry>,
+    repo_path: String,
+    stash_ref: String,
+    pop: bool,
+) -> Result<GitOpResult, String> {
+    extras::apply_stash(&locks, &repo_path, &stash_ref, pop).await
+}
+
+#[tauri::command]
+pub async fn drop_stash(
+    locks: State<'_, RepoLockRegistry>,
+    repo_path: String,
+    stash_ref: String,
+) -> Result<String, String> {
+    extras::drop_stash(&locks, &repo_path, &stash_ref).await
+}
+
+#[tauri::command]
+pub async fn list_tags(repo_path: String) -> Result<Vec<TagItem>, String> {
+    extras::list_tags(&repo_path).await
+}
+
+#[tauri::command]
+pub async fn create_tag(
+    locks: State<'_, RepoLockRegistry>,
+    repo_path: String,
+    tag_name: String,
+    target_ref: String,
+    annotated: bool,
+    message: Option<String>,
+    push_after: bool,
+) -> Result<GitOpResult, String> {
+    extras::create_tag(
+        &locks,
+        &repo_path,
+        &tag_name,
+        &target_ref,
+        annotated,
+        message.as_deref(),
+        push_after,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn push_tag(
+    locks: State<'_, RepoLockRegistry>,
+    repo_path: String,
+    tag_name: String,
+    remote_name: Option<String>,
+) -> Result<GitOpResult, String> {
+    extras::push_tag(&locks, &repo_path, &tag_name, remote_name.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn delete_tag(
+    locks: State<'_, RepoLockRegistry>,
+    repo_path: String,
+    tag_name: String,
+    delete_remote: bool,
+) -> Result<String, String> {
+    extras::delete_tag(&locks, &repo_path, &tag_name, delete_remote).await
+}
+
+#[tauri::command]
+pub async fn collect_multi_repo_commits(
+    repo_paths: Vec<String>,
+    author: Option<String>,
+    since_ts: i64,
+    until_ts: i64,
+    exclude_merges: bool,
+    all_branches: bool,
+) -> Result<MultiRepoCommitReport, String> {
+    extras::collect_multi_repo_commits(
+        repo_paths,
+        author,
+        since_ts,
+        until_ts,
+        exclude_merges,
+        all_branches,
+    )
+    .await
 }

@@ -13,6 +13,7 @@ import {
 } from "./transport";
 import type {
   BackupSnapshot,
+  BatchBranchCleanResult,
   BatchHotfixSyncResult,
   BatchRepoOpItem,
   CommitDetail,
@@ -26,6 +27,7 @@ import type {
   MergeExecuteResult,
   MergePreviewResult,
   MergeRequestInfo,
+  MultiRepoCommitReport,
   PlatformAccount,
   PullBranchOptions,
   PullBranchResult,
@@ -35,6 +37,9 @@ import type {
   RepoSummaryItem,
   SaveAccountPayload,
   ScannedRepoItem,
+  StaleBranchItem,
+  StashItem,
+  TagItem,
   UninstallInfo,
   WorkingTreeStatus,
 } from "../types/git";
@@ -508,5 +513,181 @@ export async function executePluginUpgrade(
   return invoke<PluginUpgradeExecuteResult>("execute_plugin_upgrade", {
     force,
     syncPlugins,
+  });
+}
+
+/* ================= 日常高频扩展 IPC ================= */
+
+export async function addToGitignore(
+  repoPath: string,
+  patterns: string[],
+  useLocalExclude: boolean
+): Promise<string> {
+  return invoke<string>("add_to_gitignore", {
+    repoPath,
+    patterns,
+    useLocalExclude,
+  });
+}
+
+export async function openInFileManager(
+  repoPath: string,
+  relativePath?: string | null
+): Promise<void> {
+  return invoke<void>("open_in_file_manager", {
+    repoPath,
+    relativePath: relativePath ?? null,
+  });
+}
+
+export async function openInTerminal(repoPath: string): Promise<void> {
+  return invoke<void>("open_in_terminal", { repoPath });
+}
+
+export async function openInEditor(
+  repoPath: string,
+  editor: "cursor" | "code",
+  relativePath?: string | null
+): Promise<void> {
+  return invoke<void>("open_in_editor", {
+    repoPath,
+    relativePath: relativePath ?? null,
+    editor,
+  });
+}
+
+export async function scanStaleBranches(
+  repoPath: string,
+  baseBranch?: string | null
+): Promise<StaleBranchItem[]> {
+  return invoke<StaleBranchItem[]>("scan_stale_branches", {
+    repoPath,
+    baseBranch: baseBranch ?? null,
+  });
+}
+
+export async function deleteBranchesBatch(
+  repoPath: string,
+  branchNames: string[],
+  force: boolean
+): Promise<BatchBranchCleanResult> {
+  return invoke<BatchBranchCleanResult>("delete_branches_batch", {
+    repoPath,
+    branchNames,
+    force,
+  });
+}
+
+export async function listStashes(repoPath: string): Promise<StashItem[]> {
+  return invoke<StashItem[]>("list_stashes", { repoPath });
+}
+
+export async function getStashDetail(
+  repoPath: string,
+  stashRef: string
+): Promise<CommitDetail> {
+  return invoke<CommitDetail>("get_stash_detail", { repoPath, stashRef });
+}
+
+export async function getStashFileDiff(
+  repoPath: string,
+  stashRef: string,
+  filePath: string
+): Promise<FileDiffView> {
+  return invoke<FileDiffView>("get_stash_file_diff", {
+    repoPath,
+    stashRef,
+    filePath,
+  });
+}
+
+export async function createStash(
+  repoPath: string,
+  message: string | null,
+  includeUntracked: boolean
+): Promise<GitOpResult> {
+  return invoke<GitOpResult>("create_stash", {
+    repoPath,
+    message,
+    includeUntracked,
+  });
+}
+
+export async function applyStash(
+  repoPath: string,
+  stashRef: string,
+  pop: boolean
+): Promise<GitOpResult> {
+  return invoke<GitOpResult>("apply_stash", { repoPath, stashRef, pop });
+}
+
+export async function dropStash(
+  repoPath: string,
+  stashRef: string
+): Promise<string> {
+  return invoke<string>("drop_stash", { repoPath, stashRef });
+}
+
+export async function listTags(repoPath: string): Promise<TagItem[]> {
+  return invoke<TagItem[]>("list_tags", { repoPath });
+}
+
+export async function createTag(
+  repoPath: string,
+  tagName: string,
+  targetRef: string,
+  annotated: boolean,
+  message: string | null,
+  pushAfter: boolean
+): Promise<GitOpResult> {
+  return invoke<GitOpResult>("create_tag", {
+    repoPath,
+    tagName,
+    targetRef,
+    annotated,
+    message,
+    pushAfter,
+  });
+}
+
+export async function pushTag(
+  repoPath: string,
+  tagName: string,
+  remoteName?: string | null
+): Promise<GitOpResult> {
+  return invoke<GitOpResult>("push_tag", {
+    repoPath,
+    tagName,
+    remoteName: remoteName ?? null,
+  });
+}
+
+export async function deleteTag(
+  repoPath: string,
+  tagName: string,
+  deleteRemote: boolean
+): Promise<string> {
+  return invoke<string>("delete_tag", {
+    repoPath,
+    tagName,
+    deleteRemote,
+  });
+}
+
+export async function collectMultiRepoCommits(
+  repoPaths: string[],
+  author: string | null,
+  sinceTs: number,
+  untilTs: number,
+  excludeMerges: boolean,
+  allBranches: boolean
+): Promise<MultiRepoCommitReport> {
+  return invoke<MultiRepoCommitReport>("collect_multi_repo_commits", {
+    repoPaths,
+    author,
+    sinceTs,
+    untilTs,
+    excludeMerges,
+    allBranches,
   });
 }

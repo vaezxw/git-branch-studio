@@ -53,6 +53,23 @@ pub fn run() {
             commands::get_launch_repo_arg,
             commands::get_uninstall_info,
             commands::uninstall_client,
+            commands::add_to_gitignore,
+            commands::open_in_file_manager,
+            commands::open_in_terminal,
+            commands::open_in_editor,
+            commands::scan_stale_branches,
+            commands::delete_branches_batch,
+            commands::list_stashes,
+            commands::get_stash_detail,
+            commands::get_stash_file_diff,
+            commands::create_stash,
+            commands::apply_stash,
+            commands::drop_stash,
+            commands::list_tags,
+            commands::create_tag,
+            commands::push_tag,
+            commands::delete_tag,
+            commands::collect_multi_repo_commits,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
