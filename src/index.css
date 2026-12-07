@@ -322,6 +322,11 @@ button:not(:disabled):active {
   background-color: #e9eff8;
 }
 
+:root[data-theme="light"] .hover\:bg-\[\#121721\]\/60:hover,
+:root[data-theme="light"] .hover\:bg-\[\#131924\]\/60:hover {
+  background-color: color-mix(in srgb, var(--accent-hex) 6%, rgba(233, 239, 248, 0.68));
+}
+
 :root[data-theme="light"] .hover\:bg-\[\#1A2232\]:hover,
 :root[data-theme="light"] .hover\:bg-\[\#1E2738\]:hover,
 :root[data-theme="light"] .hover\:bg-\[\#232E44\]:hover,
@@ -506,6 +511,11 @@ button:not(:disabled):active {
 :root[data-theme="liquid-glass"] .hover\:bg-\[\#192233\]:hover,
 :root[data-theme="liquid-glass"] .hover\:bg-\[\#1E2636\]:hover {
   background: color-mix(in srgb, var(--accent-hex) 8%, rgba(255, 255, 255, 0.74));
+}
+
+:root[data-theme="liquid-glass"] .hover\:bg-\[\#121721\]\/60:hover,
+:root[data-theme="liquid-glass"] .hover\:bg-\[\#131924\]\/60:hover {
+  background: color-mix(in srgb, var(--accent-hex) 6%, rgba(255, 255, 255, 0.48));
 }
 
 :root[data-theme="liquid-glass"] .hover\:bg-\[\#1A2232\]:hover,

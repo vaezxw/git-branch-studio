@@ -19,6 +19,13 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: "0.4.1",
+    date: "2026-12-07",
+    title: "修复浅色与液态玻璃主题下代码分栏与日报列表悬停暗色背景",
+    notes: `### 本版重点修复
+- **悬停高亮视觉精修**：补齐浅色模式（Light）与液态玻璃模式（Liquid Glass）下半透明 \`hover:bg-[#121721]/60\` 与 \`hover:bg-[#131924]/60\` 的主题覆写，消除 Diff 左右分栏及跨仓日报提交列表鼠标悬停时出现的深黑条带，改以通透轻柔的主题色微光提示当前行。`,
+  },
+  {
     version: "0.4.0",
     date: "2026-12-07",
     title: "日常高频工作台全面补全（Stash / Tag / 忽略 / 陈旧分支清理）& Diff 分栏高亮 + 跨仓日报",

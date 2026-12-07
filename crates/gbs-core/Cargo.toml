@@ -1,6 +1,6 @@
 [package]
 name = "gbs-core"
-version = "0.4.0"
+version = "0.4.1"
 description = "Git Branch Studio 核心研发分支治理引擎（无 UI/Tauri 依赖）"
 authors = ["Git Branch Studio"]
 edition = "2021"
