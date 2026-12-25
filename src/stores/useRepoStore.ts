@@ -1982,7 +1982,13 @@ export const useRepoStore = create<RepoState>((set, get) => {
       }
       try {
         await api.discardFiles(path, trackedPaths, untrackedPaths);
-        get().pushToast("success", "已丢弃选中的工作区改动");
+        const total = trackedPaths.length + untrackedPaths.length;
+        get().pushToast(
+          "success",
+          total > 1
+            ? `已批量丢弃 ${total} 个文件的工作区改动`
+            : "已丢弃选中的工作区改动"
+        );
         patchSession(path, (s) => ({ ...s, selectedFileDiff: null }));
         await get().openRepo(path, true, get().activeRepoPath === path);
       } catch (err) {

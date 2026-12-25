@@ -480,13 +480,15 @@ pub async fn discard_files(
     let repo_path = Path::new(raw_path);
 
     if !tracked_paths.is_empty() {
-        let mut args = vec!["checkout", "--"];
-        for p in tracked_paths {
-            args.push(p.as_str());
+        for chunk in tracked_paths.chunks(50) {
+            let mut args = vec!["checkout", "--"];
+            for p in chunk {
+                args.push(p.as_str());
+            }
+            GitExecutor::run(repo_path, &args)
+                .await
+                .map_err(|e| format!("还原文件修改失败: {}", e))?;
         }
-        GitExecutor::run(repo_path, &args)
-            .await
-            .map_err(|e| format!("还原文件修改失败: {}", e))?;
     }
 
     for rel in untracked_paths {

@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Cloud,
   CloudDownload,
   Code2,
@@ -37,6 +38,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { safeStorage } from "../api/storage";
+import { BatchDiscardModal } from "../components/BatchDiscardModal";
 import { CommitGraphPanel } from "../components/CommitGraphPanel";
 import { copyTextToClipboard, useContextMenuStore } from "../components/ContextMenu";
 import { DiffViewer } from "../components/DiffViewer";
@@ -212,6 +214,8 @@ export function TreeWorkbenchView() {
   const [amendCommit, setAmendCommit] = useState(false);
   const [pushAfterCommit, setPushAfterCommit] = useState(false);
   const [resetMenuOpen, setResetMenuOpen] = useState(false);
+  const [commitBodyExpanded, setCommitBodyExpanded] = useState(false);
+  const [batchDiscardOpen, setBatchDiscardOpen] = useState(false);
 
   const [confirmAction, setConfirmAction] = useState<
     | null
@@ -361,6 +365,7 @@ export function TreeWorkbenchView() {
       setActiveCommitFile(null);
     }
     setResetMenuOpen(false);
+    setCommitBodyExpanded(false);
   }, [selectedCommitDetail]);
 
   if (!snapshot) return null;
@@ -1454,13 +1459,24 @@ export function TreeWorkbenchView() {
                   未暂存的改动 ({workingStatus?.unstaged.length ?? 0})
                 </span>
                 {(workingStatus?.unstaged.length ?? 0) > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => void stageFilesAction([], true)}
-                    className="text-[11px] text-cyan-300 hover:underline cursor-pointer"
-                  >
-                    全部暂存 (git add -A)
-                  </button>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setBatchDiscardOpen(true)}
+                      className="inline-flex items-center gap-1 text-[11px] text-rose-300 hover:text-rose-200 hover:underline cursor-pointer"
+                      title="勾选并批量丢弃未暂存的本地变更"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>批量丢弃</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void stageFilesAction([], true)}
+                      className="text-[11px] text-cyan-300 hover:underline cursor-pointer"
+                    >
+                      全部暂存 (git add -A)
+                    </button>
+                  </div>
                 )}
               </div>
               <div className="flex-1 overflow-auto divide-y divide-[#141A24] text-xs">
@@ -1597,6 +1613,15 @@ export function TreeWorkbenchView() {
                               danger: true,
                               onSelect: () =>
                                 handleDiscardItem(item.path, item.statusCode),
+                            },
+                            {
+                              id: "uf-batch-discard",
+                              label: "批量勾选丢弃变更...",
+                              icon: (
+                                <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+                              ),
+                              danger: true,
+                              onSelect: () => setBatchDiscardOpen(true),
                             },
                           ]);
                         }}
@@ -1763,11 +1788,67 @@ export function TreeWorkbenchView() {
                           {selectedCommitDetail.subject}
                         </div>
                       </div>
-                      {selectedCommitDetail.body && (
-                        <pre className="text-[11px] text-slate-400 whitespace-pre-wrap font-sans">
-                          {selectedCommitDetail.body}
-                        </pre>
-                      )}
+                      {selectedCommitDetail.body &&
+                        (() => {
+                          const bodyText = selectedCommitDetail.body.trim();
+                          if (!bodyText) return null;
+                          const bodyLines = bodyText.split(/\r?\n/);
+                          const isLongCommitBody =
+                            bodyLines.length > 2 || bodyText.length > 120;
+                          return (
+                            <div className="mt-1 space-y-1">
+                              <pre
+                                className={`text-[11px] text-slate-400 whitespace-pre-wrap font-sans leading-relaxed ${
+                                  isLongCommitBody && !commitBodyExpanded
+                                    ? "line-clamp-2 max-h-[38px] overflow-hidden"
+                                    : isLongCommitBody
+                                    ? "max-h-[180px] overflow-y-auto rounded-lg border border-[#1E2636] bg-[#0B0E14] px-2.5 py-2 pr-2"
+                                    : ""
+                                }`}
+                              >
+                                {bodyText}
+                              </pre>
+                              {isLongCommitBody && (
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setCommitBodyExpanded((v) => !v)
+                                    }
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#161D2B] hover:bg-[#1E2738] border border-[#263147] text-[11px] text-cyan-300 cursor-pointer"
+                                  >
+                                    {commitBodyExpanded ? (
+                                      <>
+                                        <ChevronUp className="w-3 h-3" />
+                                        <span>收起提交说明</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <ChevronDown className="w-3 h-3" />
+                                        <span>
+                                          展开全部说明（共 {bodyLines.length} 行）
+                                        </span>
+                                      </>
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      copyTextToClipboard(
+                                        `${selectedCommitDetail.subject}\n\n${bodyText}`,
+                                        "已复制完整提交说明"
+                                      )
+                                    }
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#161D2B] hover:bg-[#1E2738] border border-[#263147] text-[11px] text-slate-300 cursor-pointer"
+                                  >
+                                    <Copy className="w-3 h-3" />
+                                    <span>复制说明</span>
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-slate-400">
                         <span>
                           {selectedCommitDetail.author} &lt;
@@ -2222,6 +2303,24 @@ export function TreeWorkbenchView() {
           </div>
         </div>
       )}
+
+      <BatchDiscardModal
+        open={batchDiscardOpen}
+        unstagedFiles={workingStatus?.unstaged ?? []}
+        isDemoMode={isDemoMode}
+        onClose={() => setBatchDiscardOpen(false)}
+        onConfirmDiscard={async (trackedPaths, untrackedPaths) => {
+          await discardFilesAction(trackedPaths, untrackedPaths);
+          if (
+            activeWorkingFile &&
+            !activeWorkingFile.staged &&
+            (trackedPaths.includes(activeWorkingFile.path) ||
+              untrackedPaths.includes(activeWorkingFile.path))
+          ) {
+            setActiveWorkingFile(null);
+          }
+        }}
+      />
     </div>
   );
 }
