@@ -155,3 +155,95 @@ pub async fn create_mr(
         .map_err(|e| format!("解析 GitLab MR 响应失败: {}", e))?;
     Ok(map_mr(mr))
 }
+
+pub async fn merge_mr(
+    base_url: &str,
+    project_path: &str,
+    token: &str,
+    insecure_tls: bool,
+    mr_iid: u64,
+    squash: bool,
+    remove_source_branch: bool,
+) -> Result<String, String> {
+    let client = build_http_client(insecure_tls)?;
+    let encoded = encode_project_path(project_path);
+    let url = format!(
+        "{}/api/v4/projects/{}/merge_requests/{}/merge",
+        base_url.trim_end_matches('/'),
+        encoded,
+        mr_iid
+    );
+
+    let resp = client
+        .put(&url)
+        .header("PRIVATE-TOKEN", token)
+        .json(&serde_json::json!({
+            "squash": squash,
+            "should_remove_source_branch": remove_source_branch,
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("合并 GitLab MR !{} 请求失败: {}", mr_iid, e))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("合并 GitLab MR !{} 失败 ({}): {}", mr_iid, status, body));
+    }
+
+    Ok(format!("已成功合并 GitLab MR !{}", mr_iid))
+}
+
+#[derive(Deserialize)]
+struct GitLabReleaseResp {
+    #[serde(rename = "_links")]
+    links: Option<GitLabReleaseLinks>,
+}
+
+#[derive(Deserialize)]
+struct GitLabReleaseLinks {
+    #[serde(rename = "self")]
+    self_url: Option<String>,
+}
+
+pub async fn create_release(
+    base_url: &str,
+    project_path: &str,
+    token: &str,
+    insecure_tls: bool,
+    tag_name: &str,
+    title: &str,
+    body: &str,
+) -> Result<String, String> {
+    let client = build_http_client(insecure_tls)?;
+    let encoded = encode_project_path(project_path);
+    let url = format!(
+        "{}/api/v4/projects/{}/releases",
+        base_url.trim_end_matches('/'),
+        encoded
+    );
+
+    let resp = client
+        .post(&url)
+        .header("PRIVATE-TOKEN", token)
+        .json(&serde_json::json!({
+            "tag_name": tag_name,
+            "name": title,
+            "description": body,
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("发布 GitLab Release 失败: {}", e))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let err_body = resp.text().await.unwrap_or_default();
+        return Err(format!("发布 GitLab Release 失败 ({}): {}", status, err_body));
+    }
+
+    let created: GitLabReleaseResp = resp.json().await.unwrap_or(GitLabReleaseResp { links: None });
+    Ok(created
+        .links
+        .and_then(|l| l.self_url)
+        .unwrap_or_else(|| format!("{}/{}/-/releases/{}", base_url.trim_end_matches('/'), project_path, tag_name)))
+}

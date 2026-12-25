@@ -1,3 +1,4 @@
+use gbs_core::git::advanced;
 use gbs_core::git::analyzer;
 use gbs_core::git::executor::{GitExecutor, GitOpResult, GitProgressEvent, ProgressSink, SharedProgressSink};
 use gbs_core::git::extras;
@@ -6,7 +7,9 @@ use gbs_core::git::workbench::{self, PullBranchOptions};
 use gbs_core::git::worktree::RepoLockRegistry;
 use gbs_core::platform::{self, CreateMrRequest, SaveAccountPayload};
 use gbs_core::watcher::{RepoWatchEvent, RepoWatcherState, WatchEventSink};
-use gbs_core::workflow::config::{load_workflow_config, save_workflow_config};
+use gbs_core::workflow::config::{
+    load_workflow_config, save_workflow_config, sync_workflow_config_to_repos, WorkflowConfig,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -828,6 +831,406 @@ pub async fn dispatch_rpc_method(ctx: &RpcContext, method: &str, params: Value) 
                 )
                 .await?,
             )
+        }
+        "apply_hunk_patch" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                patch_text: String,
+                cached: bool,
+                reverse: bool,
+            }
+            let p: P = parse_params(params)?;
+            workbench::apply_hunk_patch(
+                &ctx.locks,
+                &p.repo_path,
+                &p.patch_text,
+                p.cached,
+                p.reverse,
+            )
+            .await?;
+            Ok(Value::Null)
+        }
+        "scan_staged_risks" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+            }
+            let p: P = parse_params(params)?;
+            to_json(workbench::scan_staged_risks(&p.repo_path).await?)
+        }
+        "get_file_history" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                file_path: String,
+                limit: Option<usize>,
+            }
+            let p: P = parse_params(params)?;
+            to_json(workbench::get_file_history(&p.repo_path, &p.file_path, p.limit).await?)
+        }
+        "compare_commits" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                base_hash: String,
+                target_hash: String,
+            }
+            let p: P = parse_params(params)?;
+            to_json(workbench::compare_commits(&p.repo_path, &p.base_hash, &p.target_hash).await?)
+        }
+        "get_compare_file_diff" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                base_hash: String,
+                target_hash: String,
+                file_path: String,
+            }
+            let p: P = parse_params(params)?;
+            to_json(
+                workbench::get_compare_file_diff(
+                    &p.repo_path,
+                    &p.base_hash,
+                    &p.target_hash,
+                    &p.file_path,
+                )
+                .await?,
+            )
+        }
+        "get_conflict_state" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+            }
+            let p: P = parse_params(params)?;
+            to_json(advanced::get_conflict_state(&p.repo_path).await?)
+        }
+        "get_file_conflict_chunks" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                file_path: String,
+            }
+            let p: P = parse_params(params)?;
+            to_json(advanced::get_file_conflict_chunks(&p.repo_path, &p.file_path).await?)
+        }
+        "resolve_conflict_file" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                file_path: String,
+                resolved_content: String,
+                stage_after: bool,
+            }
+            let p: P = parse_params(params)?;
+            advanced::resolve_conflict_file(
+                &ctx.locks,
+                &p.repo_path,
+                &p.file_path,
+                &p.resolved_content,
+                p.stage_after,
+            )
+            .await?;
+            Ok(Value::Null)
+        }
+        "continue_repo_operation" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+            }
+            let p: P = parse_params(params)?;
+            to_json(advanced::continue_repo_operation(&ctx.locks, &p.repo_path).await?)
+        }
+        "abort_repo_operation" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+            }
+            let p: P = parse_params(params)?;
+            to_json(advanced::abort_repo_operation(&ctx.locks, &p.repo_path).await?)
+        }
+        "get_reflog" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                limit: Option<usize>,
+            }
+            let p: P = parse_params(params)?;
+            to_json(advanced::get_reflog(&p.repo_path, p.limit).await?)
+        }
+        "restore_reflog_branch" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                target_hash: String,
+                new_branch_name: String,
+                checkout: bool,
+            }
+            let p: P = parse_params(params)?;
+            to_json(
+                advanced::restore_reflog_branch(
+                    &ctx.locks,
+                    &p.repo_path,
+                    &p.target_hash,
+                    &p.new_branch_name,
+                    p.checkout,
+                )
+                .await?,
+            )
+        }
+        "list_worktrees" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+            }
+            let p: P = parse_params(params)?;
+            to_json(advanced::list_worktrees(&p.repo_path).await?)
+        }
+        "create_parallel_worktree" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                dir_path: String,
+                branch_name: String,
+                create_new_branch: bool,
+                base_ref: Option<String>,
+            }
+            let p: P = parse_params(params)?;
+            to_json(
+                advanced::create_parallel_worktree(
+                    &ctx.locks,
+                    &p.repo_path,
+                    &p.dir_path,
+                    &p.branch_name,
+                    p.create_new_branch,
+                    p.base_ref.as_deref(),
+                )
+                .await?,
+            )
+        }
+        "remove_parallel_worktree" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                worktree_path: String,
+                force: bool,
+            }
+            let p: P = parse_params(params)?;
+            to_json(
+                advanced::remove_parallel_worktree(
+                    &ctx.locks,
+                    &p.repo_path,
+                    &p.worktree_path,
+                    p.force,
+                )
+                .await?,
+            )
+        }
+        "interactive_rebase" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                base_hash: String,
+                entries: Vec<advanced::RebasePlanEntry>,
+            }
+            let p: P = parse_params(params)?;
+            to_json(
+                advanced::interactive_rebase(&ctx.locks, &p.repo_path, &p.base_hash, &p.entries)
+                    .await?,
+            )
+        }
+        "get_bisect_status" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+            }
+            let p: P = parse_params(params)?;
+            to_json(advanced::get_bisect_status(&p.repo_path).await?)
+        }
+        "bisect_start" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                bad_ref: String,
+                good_ref: String,
+            }
+            let p: P = parse_params(params)?;
+            to_json(
+                advanced::bisect_start(&ctx.locks, &p.repo_path, &p.bad_ref, &p.good_ref).await?,
+            )
+        }
+        "bisect_mark" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                verdict: String,
+            }
+            let p: P = parse_params(params)?;
+            to_json(advanced::bisect_mark(&ctx.locks, &p.repo_path, &p.verdict).await?)
+        }
+        "bisect_reset" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+            }
+            let p: P = parse_params(params)?;
+            to_json(advanced::bisect_reset(&ctx.locks, &p.repo_path).await?)
+        }
+        "generate_release_notes" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                from_ref: Option<String>,
+                to_ref: Option<String>,
+            }
+            let p: P = parse_params(params)?;
+            to_json(
+                advanced::generate_release_notes(
+                    &p.repo_path,
+                    p.from_ref.as_deref(),
+                    p.to_ref.as_deref(),
+                )
+                .await?,
+            )
+        }
+        "batch_pull_repositories" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_paths: Vec<String>,
+            }
+            let p: P = parse_params(params)?;
+            to_json(advanced::batch_pull_repositories(&ctx.locks, &p.repo_paths).await)
+        }
+        "batch_checkout_repositories" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_paths: Vec<String>,
+                branch_name: String,
+            }
+            let p: P = parse_params(params)?;
+            to_json(
+                advanced::batch_checkout_repositories(&ctx.locks, &p.repo_paths, &p.branch_name)
+                    .await,
+            )
+        }
+        "batch_rebuild_test_repositories" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_paths: Vec<String>,
+                dry_run: bool,
+                push_force: bool,
+            }
+            let p: P = parse_params(params)?;
+            to_json(
+                advanced::batch_rebuild_test_repositories(
+                    &ctx.locks,
+                    &p.repo_paths,
+                    p.dry_run,
+                    p.push_force,
+                )
+                .await,
+            )
+        }
+        "merge_remote_mr" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                mr_number: u64,
+                merge_method: String,
+                remove_source_branch: bool,
+            }
+            let p: P = parse_params(params)?;
+            let remote_url =
+                GitExecutor::run(Path::new(&p.repo_path), &["remote", "get-url", "origin"])
+                    .await
+                    .map_err(|e| format!("读取远端地址失败: {}", e))?
+                    .trim()
+                    .to_string();
+            to_json(
+                platform::merge_remote_mr(
+                    &ctx.data_dir,
+                    &remote_url,
+                    p.mr_number,
+                    &p.merge_method,
+                    p.remove_source_branch,
+                )
+                .await?,
+            )
+        }
+        "publish_remote_release" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                tag_name: String,
+                title: String,
+                body: String,
+                prerelease: bool,
+            }
+            let p: P = parse_params(params)?;
+            let remote_url =
+                GitExecutor::run(Path::new(&p.repo_path), &["remote", "get-url", "origin"])
+                    .await
+                    .map_err(|e| format!("读取远端地址失败: {}", e))?
+                    .trim()
+                    .to_string();
+            to_json(
+                platform::publish_remote_release(
+                    &ctx.data_dir,
+                    &remote_url,
+                    &p.tag_name,
+                    &p.title,
+                    &p.body,
+                    p.prerelease,
+                )
+                .await?,
+            )
+        }
+        "save_workflow_config_cmd" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_path: String,
+                config: WorkflowConfig,
+            }
+            let p: P = parse_params(params)?;
+            to_json(save_workflow_config(&p.repo_path, &p.config)?)
+        }
+        "sync_workflow_config_to_repos_cmd" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                config: WorkflowConfig,
+                target_repos: Vec<String>,
+            }
+            let p: P = parse_params(params)?;
+            to_json(sync_workflow_config_to_repos(&p.config, &p.target_repos))
         }
         "unwatch_repository" => {
             #[derive(Deserialize)]

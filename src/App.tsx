@@ -27,8 +27,11 @@ import {
 } from "./api/tauri";
 import { AboutModal } from "./components/AboutModal";
 import { BackupModal } from "./components/BackupModal";
+import { BisectModal } from "./components/BisectModal";
 import { BrandLogo } from "./components/BrandLogo";
 import { CleanBranchesModal } from "./components/CleanBranchesModal";
+import { CommandPaletteModal } from "./components/CommandPaletteModal";
+import { ConflictResolverModal } from "./components/ConflictResolverModal";
 import { ContextMenuHost } from "./components/ContextMenu";
 import { CommitDrawer } from "./components/CommitDrawer";
 import { CreateBranchModal } from "./components/CreateBranchModal";
@@ -37,6 +40,7 @@ import {
   CheckoutStashPromptModal,
   CreateStashModal,
 } from "./components/StashModals";
+import { WorktreeModal } from "./components/WorktreeModal";
 import {
   GitOperationModal,
   useGitOpModalStore,
@@ -45,12 +49,17 @@ import { MergePreviewModal } from "./components/MergePreviewModal";
 import { PlatformSettingsModal } from "./components/PlatformSettingsModal";
 import { PullBranchModal } from "./components/PullBranchModal";
 import { RebuildTestModal } from "./components/RebuildTestModal";
+import { ReleaseAssistantModal } from "./components/ReleaseAssistantModal";
 import { RepoTabBar } from "./components/RepoTabBar";
 import { ThemeSwitcher } from "./components/ThemeSwitcher";
 import { TopBar } from "./components/TopBar";
 import { BrandAboutButton, SystemMoreMenuButton } from "./components/TopbarMenus";
 import { UninstallModal } from "./components/UninstallModal";
 import { UpdateBadgeButton, UpdateModal } from "./components/UpdateModal";
+import { WorkflowConfigModal } from "./components/WorkflowConfigModal";
+import { WorkflowMacroModal } from "./components/WorkflowMacroModal";
+import { WorkspaceSyncModal } from "./components/WorkspaceSyncModal";
+import { loadBackgroundFetchEnabled } from "./utils/issueLinks";
 import {
   handleTitlebarDoubleClick,
   handleTitlebarMouseDown,
@@ -82,7 +91,53 @@ export function App() {
     refreshRepo,
     loadWorkingStatus,
     loadDemoRepo,
+    conflictResolverOpen,
+    closeConflictResolver,
+    worktreeModalOpen,
+    closeWorktreeModal,
+    bisectModalOpen,
+    closeBisectModal,
+    releaseAssistantOpen,
+    closeReleaseAssistant,
+    workflowConfigModalOpen,
+    closeWorkflowConfigModal,
+    commandPaletteOpen,
+    openCommandPalette,
+    closeCommandPalette,
+    workflowMacroOpen,
+    closeWorkflowMacroModal,
+    workspaceSyncModalOpen,
+    closeWorkspaceSyncModal,
   } = useRepoStore();
+
+  // 全局快捷键 Ctrl+K / Cmd+K 唤起命令面板
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        if (useRepoStore.getState().commandPaletteOpen) {
+          closeCommandPalette();
+        } else {
+          openCommandPalette();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [openCommandPalette, closeCommandPalette]);
+
+  // 可选：每 15 分钟后台低频 Fetch 检查远端更新
+  useEffect(() => {
+    if (!isNativeBackendAvailable()) return;
+    const timer = window.setInterval(() => {
+      if (!loadBackgroundFetchEnabled()) return;
+      const st = useRepoStore.getState();
+      const repoPath = st.activeRepoPath;
+      if (!repoPath || repoPath === "__overview__" || st.isDemoMode) return;
+      void st.fetchAllRemote(repoPath, undefined, true);
+    }, 15 * 60 * 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // 启动时自动恢复上次打开的多仓库标签页，并检查 CLI / gbs:// 启动参数直开仓库
   useEffect(() => {
@@ -487,6 +542,32 @@ export function App() {
       <PullBranchModal />
       <RebuildTestModal />
       <BackupModal />
+      <ConflictResolverModal
+        open={conflictResolverOpen}
+        onClose={closeConflictResolver}
+      />
+      <WorktreeModal open={worktreeModalOpen} onClose={closeWorktreeModal} />
+      <BisectModal open={bisectModalOpen} onClose={closeBisectModal} />
+      <ReleaseAssistantModal
+        open={releaseAssistantOpen}
+        onClose={closeReleaseAssistant}
+      />
+      <WorkflowConfigModal
+        open={workflowConfigModalOpen}
+        onClose={closeWorkflowConfigModal}
+      />
+      <CommandPaletteModal
+        open={commandPaletteOpen}
+        onClose={closeCommandPalette}
+      />
+      <WorkflowMacroModal
+        open={workflowMacroOpen}
+        onClose={closeWorkflowMacroModal}
+      />
+      <WorkspaceSyncModal
+        open={workspaceSyncModalOpen}
+        onClose={closeWorkspaceSyncModal}
+      />
       <PlatformSettingsModal />
       <UpdateModal />
       <AboutModal />

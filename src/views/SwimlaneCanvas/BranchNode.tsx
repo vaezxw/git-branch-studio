@@ -56,6 +56,7 @@ export function BranchNode({ data }: NodeProps) {
           pushBranch,
           openPullModal,
           openCreateBranchModal,
+          mergeRemoteMrAction,
         } = useRepoStore.getState();
 
         openMenu(e, [
@@ -130,6 +131,20 @@ export function BranchNode({ data }: NodeProps) {
                   label: `在浏览器打开 MR #${primaryMr.number}`,
                   icon: <ExternalLink className="w-3.5 h-3.5 text-violet-400" />,
                   onSelect: () => openExternalUrl(primaryMr.webUrl),
+                },
+                {
+                  id: "bn-merge-mr",
+                  label: `平台直接合并 MR #${primaryMr.number} (Merge)`,
+                  icon: <GitMerge className="w-3.5 h-3.5 text-emerald-400" />,
+                  onSelect: () =>
+                    void mergeRemoteMrAction(primaryMr.number, "merge", false),
+                },
+                {
+                  id: "bn-squash-mr",
+                  label: `平台 Squash 合并 MR #${primaryMr.number}`,
+                  icon: <GitMerge className="w-3.5 h-3.5 text-cyan-400" />,
+                  onSelect: () =>
+                    void mergeRemoteMrAction(primaryMr.number, "squash", false),
                 },
               ]
             : []),

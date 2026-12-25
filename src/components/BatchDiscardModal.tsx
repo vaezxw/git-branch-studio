@@ -8,6 +8,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import type { WorkingFileItem } from "../types/git";
 
 interface BatchDiscardModalProps {
@@ -151,7 +152,7 @@ export function BatchDiscardModal({
     }
   };
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="w-full max-w-2xl max-h-[85vh] flex flex-col rounded-2xl border border-[#253046] bg-[#121721] shadow-2xl overflow-hidden">
         {/* 头部 */}
@@ -393,6 +394,7 @@ export function BatchDiscardModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

@@ -154,3 +154,92 @@ pub async fn create_pr(
         .map_err(|e| format!("解析 GitHub PR 响应失败: {}", e))?;
     Ok(map_pr(pr))
 }
+
+pub async fn merge_pr(
+    host: &str,
+    project_path: &str,
+    token: &str,
+    insecure_tls: bool,
+    pr_number: u64,
+    merge_method: &str,
+) -> Result<String, String> {
+    let client = build_http_client(insecure_tls)?;
+    let url = format!(
+        "{}/repos/{}/pulls/{}/merge",
+        api_base_url(host),
+        project_path.trim_matches('/'),
+        pr_number
+    );
+
+    let method = match merge_method {
+        "squash" | "rebase" => merge_method,
+        _ => "merge",
+    };
+
+    let resp = client
+        .put(&url)
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Accept", "application/vnd.github+json")
+        .json(&serde_json::json!({ "merge_method": method }))
+        .send()
+        .await
+        .map_err(|e| format!("合并 GitHub PR #{} 请求失败: {}", pr_number, e))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("合并 GitHub PR #{} 失败 ({}): {}", pr_number, status, body));
+    }
+
+    Ok(format!("已成功合并 GitHub PR #{} ({})", pr_number, method))
+}
+
+#[derive(Deserialize)]
+struct GitHubReleaseResp {
+    html_url: String,
+}
+
+pub async fn create_release(
+    host: &str,
+    project_path: &str,
+    token: &str,
+    insecure_tls: bool,
+    tag_name: &str,
+    title: &str,
+    body: &str,
+    prerelease: bool,
+) -> Result<String, String> {
+    let client = build_http_client(insecure_tls)?;
+    let url = format!(
+        "{}/repos/{}/releases",
+        api_base_url(host),
+        project_path.trim_matches('/')
+    );
+
+    let resp = client
+        .post(&url)
+        .header("Authorization", format!("Bearer {}", token))
+        .header("Accept", "application/vnd.github+json")
+        .json(&serde_json::json!({
+            "tag_name": tag_name,
+            "name": title,
+            "body": body,
+            "prerelease": prerelease,
+            "draft": false
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("发布 GitHub Release 失败: {}", e))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let err_body = resp.text().await.unwrap_or_default();
+        return Err(format!("发布 GitHub Release 失败 ({}): {}", status, err_body));
+    }
+
+    let created: GitHubReleaseResp = resp
+        .json()
+        .await
+        .map_err(|e| format!("解析 GitHub Release 响应失败: {}", e))?;
+    Ok(created.html_url)
+}

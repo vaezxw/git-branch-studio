@@ -448,3 +448,105 @@ export interface MultiRepoCommitReport {
   groups: MultiRepoCommitGroup[];
   totalCommits: number;
 }
+
+export interface StagedRiskItem {
+  path: string;
+  kind: "large_file" | "sensitive_file" | "debug_code" | "secret_leak" | string;
+  severity: "warn" | "high" | string;
+  message: string;
+  linePreview: string | null;
+}
+
+export interface StagedRiskReport {
+  items: StagedRiskItem[];
+  scannedFiles: number;
+}
+
+export interface FileHistoryItem {
+  hash: string;
+  shortHash: string;
+  subject: string;
+  author: string;
+  email: string;
+  timestamp: number;
+  status: string;
+}
+
+export interface CommitCompareResult {
+  baseHash: string;
+  targetHash: string;
+  files: ChangedFile[];
+  aheadCount: number;
+}
+
+export interface ConflictState {
+  operation: "merge" | "cherry-pick" | "revert" | "rebase" | string | null;
+  conflictFiles: string[];
+  hasConflicts: boolean;
+}
+
+export type ConflictSegment =
+  | { kind: "common"; text: string }
+  | {
+      kind: "conflict";
+      id: number;
+      oursLabel: string;
+      theirsLabel: string;
+      oursText: string;
+      baseText: string | null;
+      theirsText: string;
+    };
+
+export interface FileConflictData {
+  filePath: string;
+  rawContent: string;
+  segments: ConflictSegment[];
+  conflictCount: number;
+}
+
+export interface ReflogItem {
+  hash: string;
+  shortHash: string;
+  selector: string;
+  action: string;
+  timestamp: number;
+}
+
+export interface WorktreeItem {
+  path: string;
+  head: string;
+  branch: string | null;
+  isMain: boolean;
+  isDetached: boolean;
+  isGbsTemp: boolean;
+}
+
+export interface RebasePlanEntry {
+  hash: string;
+  action: "pick" | "reword" | "squash" | "fixup" | "drop";
+  newMessage?: string | null;
+}
+
+export interface BisectStatus {
+  active: boolean;
+  currentHash: string;
+  currentShortHash: string;
+  currentSubject: string;
+  logLines: string[];
+  culpritHash: string | null;
+  culpritSummary: string | null;
+}
+
+export interface ReleaseNotesReport {
+  fromRef: string;
+  toRef: string;
+  suggestedVersion: string;
+  commitCount: number;
+  markdown: string;
+}
+
+export interface SyncWorkflowConfigItem {
+  repoPath: string;
+  ok: boolean;
+  message: string;
+}

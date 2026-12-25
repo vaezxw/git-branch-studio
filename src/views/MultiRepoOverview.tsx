@@ -1,6 +1,8 @@
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowDownToLine,
+  ArrowRightLeft,
   CheckCircle2,
   CloudDownload,
   ExternalLink,
@@ -15,7 +17,9 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Settings2,
   Trash2,
+  Wrench,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -54,8 +58,12 @@ export function MultiRepoOverview() {
     deleteRepoGroup,
     toggleRepoInGroup,
     batchFetchRepos,
+    batchPullRepos,
+    batchCheckoutRepos,
+    batchRebuildTestRepos,
     batchCreateBranchInRepos,
     clearBatchResults,
+    openWorkspaceSyncModal,
   } = useRepoStore();
 
   const [activeGroupId, setActiveGroupId] = useState<string>("__all__");
@@ -77,6 +85,8 @@ export function MultiRepoOverview() {
   const [batchDeleteModalOpen, setBatchDeleteModalOpen] = useState(false);
   const [batchDeleting, setBatchDeleting] = useState(false);
   const [workReportModalOpen, setWorkReportModalOpen] = useState(false);
+  const [batchCheckoutModalOpen, setBatchCheckoutModalOpen] = useState(false);
+  const [batchCheckoutBranchName, setBatchCheckoutBranchName] = useState("main");
 
   const displayedPaths = useMemo(() => {
     const base =
@@ -375,6 +385,55 @@ export function MultiRepoOverview() {
                 <CloudDownload className="w-3.5 h-3.5 text-sky-400" />
               )}
               <span>批量 Fetch ({selectedPaths.size})</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={batchRunning || selectedPaths.size === 0}
+              onClick={() => void batchPullRepos(Array.from(selectedPaths))}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#161D2B] hover:bg-[#1E2738] disabled:opacity-40 border border-[#263147] text-cyan-200 cursor-pointer"
+              title="对选中仓库当前分支批量快进拉取 (git pull --ff-only)"
+            >
+              <ArrowDownToLine className="w-3.5 h-3.5 text-cyan-400" />
+              <span>批量 Pull</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={batchRunning || selectedPaths.size === 0}
+              onClick={() => setBatchCheckoutModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#161D2B] hover:bg-[#1E2738] disabled:opacity-40 border border-[#263147] text-slate-200 cursor-pointer"
+              title="将选中仓库批量切换到指定同名分支"
+            >
+              <ArrowRightLeft className="w-3.5 h-3.5 text-emerald-400" />
+              <span>批量切分支</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={batchRunning || selectedPaths.size === 0}
+              onClick={() =>
+                void batchRebuildTestRepos(
+                  Array.from(selectedPaths),
+                  false,
+                  false
+                )
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-40 border border-amber-500/35 text-amber-200 cursor-pointer"
+              title="按各仓规则自动纳入 feat/* 与 hotfix/* 一键批量重组 test"
+            >
+              <Wrench className="w-3.5 h-3.5 text-amber-400" />
+              <span>批量重组 test</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={openWorkspaceSyncModal}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#161D2B] hover:bg-[#1E2738] border border-[#263147] text-slate-300 cursor-pointer"
+              title="配置导出/导入、Issue 链接与后台提醒"
+            >
+              <Settings2 className="w-3.5 h-3.5 text-slate-400" />
+              <span>配置同步</span>
             </button>
 
             <button
@@ -1007,6 +1066,65 @@ export function MultiRepoOverview() {
         }
         onClose={() => setWorkReportModalOpen(false)}
       />
+
+      {batchCheckoutModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!batchCheckoutBranchName.trim()) return;
+              setBatchCheckoutModalOpen(false);
+              await batchCheckoutRepos(
+                Array.from(selectedPaths),
+                batchCheckoutBranchName.trim()
+              );
+            }}
+            className="w-full max-w-md rounded-2xl border border-[#253046] bg-[#121721] shadow-2xl overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-[#1E2636] flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
+                <ArrowRightLeft className="w-4 h-4 text-emerald-400" />
+                <span>多仓库批量切换分支 ({selectedPaths.size} 仓)</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setBatchCheckoutModalOpen(false)}
+                className="p-1 rounded-lg hover:bg-[#1E2636] text-slate-400 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-2 text-xs">
+              <label className="text-slate-300 font-medium block">
+                目标分支名（例如 main、test 或 feat/xxx）
+              </label>
+              <input
+                type="text"
+                autoFocus
+                value={batchCheckoutBranchName}
+                onChange={(e) => setBatchCheckoutBranchName(e.target.value)}
+                className="w-full rounded-lg bg-[#0B0E14] border border-[#243044] px-3 py-2 font-mono-code text-slate-100 focus:outline-none focus:border-cyan-500"
+              />
+            </div>
+            <div className="px-5 py-3 border-t border-[#1E2636] bg-[#0F141D] flex justify-end gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setBatchCheckoutModalOpen(false)}
+                className="px-3.5 py-1.5 rounded-lg bg-[#1A2232] text-slate-300 cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                disabled={!batchCheckoutBranchName.trim()}
+                className="px-4 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold cursor-pointer"
+              >
+                开始批量切换
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

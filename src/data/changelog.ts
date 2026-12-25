@@ -19,6 +19,22 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: "0.5.0",
+    date: "2026-12-25",
+    title: "全栈工作台能力跃升：Hunk 局部暂存/丢弃、三路冲突解决、Reflog/Rebase/Bisect/Worktree、发版助手、多仓协同与 Ctrl+K 命令面板",
+    notes: `### 本版重大升级
+- **Diff 代码块级操作 & 目录树视图**：DiffViewer 支持单个 Hunk 的「+ 暂存此块」「- 取消暂存此块」「丢弃此块」；工作区与提交文件清单支持「平铺 ⇄ 目录树」切换及整个目录一键暂存/取消暂存。
+- **单文件历史 & 任意提交差异对比**：右键任意文件可打开历史变更时间线与 Diff；提交图谱支持设为基准并与任意目标提交对比差异（支持一键对调方向）。
+- **提交规范辅助 & 暂存区防呆体检**：提交框提供 \`feat / fix / refactor / style / docs / chore\` 快捷前缀、仓库 Scope 记忆、基于暂存列表的智能草稿生成，以及提交前自动体检（扫描超大文件、敏感凭证文件名、新增 \`console.log\` / \`debugger\` 与疑似明文密钥）。
+- **Git 进阶排错与急救工具箱**：
+  - **三路冲突解决器**：逐块选择「采用当前 / 采用传入 / 保留双方」或手工编辑全文，标记已解决后一键 Continue 或 Abort；
+  - **Git Reflog 时光机**：在安全快照弹窗中切换至 Reflog 轨迹，救回外部终端误删或误 Reset 的分支提交；
+  - **交互式 Rebase**：提交图谱右键节点可对上方提交进行排序、\`pick / reword / squash / fixup / drop\` 整理（自动存快照）；
+  - **Git Bisect 二分向导 & 并行 Worktree 管理**：支持二分定位引入缺陷的提交，以及旁路目录创建、打开和清理 Worktree。
+- **多仓协同、发版助手、MR 合并 & 规则编辑器**：多仓总览新增 **批量 Pull / 批量切分支 / 批量重组 test**；新增语义化发版助手（生成区间 Release Notes、推送 Tag 并直发 GitHub/GitLab Release）；泳道卡片右键支持平台直接 Merge/Squash MR；新增 \`.git-workflow.json\` 可视化编辑器与多仓同步。
+- **效率增强与视觉修复**：新增全局 \`Ctrl+K\` 命令面板、一键工作流宏流水线、Commit 单号超链接规则、脱敏配置导出/导入、15 分钟可选后台 Fetch 提醒与操作报错 AI 上下文一键复制；并修复液态玻璃主题下使用说明等弹框透底显示竖线的问题。`,
+  },
+  {
     version: "0.4.2",
     date: "2026-12-25",
     title: "长提交说明折叠展开优化 & 未暂存改动勾选批量丢弃",

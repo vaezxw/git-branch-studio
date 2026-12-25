@@ -6,12 +6,15 @@ import {
   Copy,
   Eye,
   GitBranch,
+  GitCommitHorizontal,
+  GitCompare,
   GitMerge,
   Loader2,
   RotateCcw,
   Search,
   Tag,
   Undo2,
+  X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useRepoStore } from "../stores/useRepoStore";
@@ -21,7 +24,9 @@ import {
   type GraphRowLayout,
 } from "../utils/commitGraphLayout";
 import { formatDateTime } from "../utils/roles";
+import { CompareCommitsModal } from "./CompareCommitsModal";
 import { copyTextToClipboard, useContextMenuStore } from "./ContextMenu";
+import { InteractiveRebaseModal } from "./InteractiveRebaseModal";
 import { ThemedSelect } from "./ThemedSelect";
 
 const ROW_HEIGHT = 30;
@@ -219,6 +224,7 @@ export function CommitGraphPanel({
 } = {}) {
   const {
     snapshot,
+    isDemoMode,
     selectedBranch,
     selectedCommitDetail,
     graphScope,
@@ -239,10 +245,26 @@ export function CommitGraphPanel({
     revertCommitAction,
     resetBranchAction,
     openCreateTagModal,
+    openConflictResolver,
   } = useRepoStore();
   const openMenu = useContextMenuStore((s) => s.openMenu);
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [compareBase, setCompareBase] = useState<{
+    hash: string;
+    shortHash: string;
+    subject: string;
+  } | null>(null);
+  const [compareModal, setCompareModal] = useState<{
+    baseHash: string;
+    targetHash: string;
+    baseLabel: string;
+    targetLabel: string;
+  } | null>(null);
+  const [rebaseTarget, setRebaseTarget] = useState<{
+    baseCommit: GraphCommitItem;
+    commitsAbove: GraphCommitItem[];
+  } | null>(null);
 
   const q = searchQuery.trim().toLowerCase();
   const displayedCommits = useMemo(() => {
@@ -444,11 +466,57 @@ export function CommitGraphPanel({
                         onSelect: () => loadCommitDetail(commit.hash),
                       },
                       {
+                        id: "cm-set-compare-base",
+                        label: "设为提交对比基准",
+                        icon: <GitCompare className="w-3.5 h-3.5 text-cyan-400" />,
+                        onSelect: () =>
+                          setCompareBase({
+                            hash: commit.hash,
+                            shortHash: commit.shortHash,
+                            subject: commit.subject,
+                          }),
+                      },
+                      ...(compareBase && compareBase.hash !== commit.hash
+                        ? [
+                            {
+                              id: "cm-compare-with-base",
+                              label: `与基准 ${compareBase.shortHash} 对比差异...`,
+                              icon: (
+                                <GitCompare className="w-3.5 h-3.5 text-emerald-400" />
+                              ),
+                              onSelect: () =>
+                                setCompareModal({
+                                  baseHash: compareBase.hash,
+                                  targetHash: commit.hash,
+                                  baseLabel: compareBase.shortHash,
+                                  targetLabel: commit.shortHash,
+                                }),
+                            },
+                          ]
+                        : []),
+                      {
                         id: "cm-create-tag",
                         label: "基于此提交创建标签...",
                         icon: <Tag className="w-3.5 h-3.5 text-amber-400" />,
                         onSelect: () => openCreateTagModal(commit.hash),
                       },
+                      ...(idx > 0
+                        ? [
+                            {
+                              id: "cm-interactive-rebase",
+                              label: `从此提交之上交互式整理 (${idx} 条)...`,
+                              icon: (
+                                <GitCommitHorizontal className="w-3.5 h-3.5 text-violet-400" />
+                              ),
+                              disabled: isDemoMode,
+                              onSelect: () =>
+                                setRebaseTarget({
+                                  baseCommit: commit,
+                                  commitsAbove: displayedCommits.slice(0, idx),
+                                }),
+                            },
+                          ]
+                        : []),
                       { type: "divider", id: "cm-div-1" },
                       {
                         id: "cm-copy-hash",
@@ -589,6 +657,51 @@ export function CommitGraphPanel({
           </>
         )}
       </div>
+
+      {compareBase && (
+        <div className="px-3 py-1.5 border-t border-[#1E2636] bg-[#0F141D] flex items-center justify-between gap-2 text-[11px] shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <GitCompare className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            <span className="text-slate-300 truncate">
+              已选对比基准：
+              <code className="font-mono-code text-cyan-300 mx-1">
+                {compareBase.shortHash}
+              </code>
+              <span className="text-slate-400">{compareBase.subject}</span>
+              <span className="text-slate-500 ml-2">
+                （右键另一条提交可立即对比差异）
+              </span>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCompareBase(null)}
+            className="p-0.5 rounded hover:bg-[#1E2636] text-slate-400 cursor-pointer shrink-0"
+            title="取消基准"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      <CompareCommitsModal
+        open={Boolean(compareModal)}
+        repoPath={snapshot.repoPath}
+        baseHash={compareModal?.baseHash ?? null}
+        targetHash={compareModal?.targetHash ?? null}
+        baseLabel={compareModal?.baseLabel}
+        targetLabel={compareModal?.targetLabel}
+        isDemoMode={isDemoMode}
+        onClose={() => setCompareModal(null)}
+      />
+
+      <InteractiveRebaseModal
+        open={Boolean(rebaseTarget)}
+        baseCommit={rebaseTarget?.baseCommit ?? null}
+        commitsAboveBase={rebaseTarget?.commitsAbove ?? []}
+        onClose={() => setRebaseTarget(null)}
+        onConflictDetected={() => openConflictResolver()}
+      />
     </div>
   );
 }

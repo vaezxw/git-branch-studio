@@ -402,6 +402,14 @@ interface RepoState {
   createTagPresetTarget: string | null;
   createStashModalOpen: boolean;
   checkoutStashPrompt: { targetBranch: string; message: string } | null;
+  conflictResolverOpen: boolean;
+  worktreeModalOpen: boolean;
+  bisectModalOpen: boolean;
+  releaseAssistantOpen: boolean;
+  workflowConfigModalOpen: boolean;
+  commandPaletteOpen: boolean;
+  workflowMacroOpen: boolean;
+  workspaceSyncModalOpen: boolean;
 
   /* ---- 当前激活仓库投影字段（兼容所有单仓组件） ---- */
   snapshot: RepoSnapshot | null;
@@ -470,6 +478,9 @@ interface RepoState {
   deleteRepoGroup: (groupId: string) => void;
   toggleRepoInGroup: (groupId: string, repoPath: string) => void;
   batchFetchRepos: (repoPaths: string[]) => Promise<void>;
+  batchPullRepos: (repoPaths: string[]) => Promise<void>;
+  batchCheckoutRepos: (repoPaths: string[], branchName: string) => Promise<void>;
+  batchRebuildTestRepos: (repoPaths: string[], dryRun: boolean, pushForce: boolean) => Promise<void>;
   batchCreateBranchInRepos: (
     repoPaths: string[],
     branchName: string,
@@ -518,6 +529,11 @@ interface RepoState {
   discardFilesAction: (
     trackedPaths: string[],
     untrackedPaths: string[]
+  ) => Promise<void>;
+  applyHunkAction: (
+    patchText: string,
+    mode: "stage" | "unstage" | "discard",
+    filePath?: string
   ) => Promise<void>;
   commitChangesAction: (
     message: string,
@@ -579,6 +595,28 @@ interface RepoState {
   openBackupsModal: () => Promise<void>;
   closeBackupsModal: () => void;
   rollbackToSnapshot: (backupRef: string, targetBranch: string) => Promise<void>;
+
+  openConflictResolver: () => void;
+  closeConflictResolver: () => void;
+  openWorktreeModal: () => void;
+  closeWorktreeModal: () => void;
+  openBisectModal: () => void;
+  closeBisectModal: () => void;
+  openReleaseAssistant: () => void;
+  closeReleaseAssistant: () => void;
+  openWorkflowConfigModal: () => void;
+  closeWorkflowConfigModal: () => void;
+  openCommandPalette: () => void;
+  closeCommandPalette: () => void;
+  openWorkflowMacroModal: () => void;
+  closeWorkflowMacroModal: () => void;
+  openWorkspaceSyncModal: () => void;
+  closeWorkspaceSyncModal: () => void;
+  mergeRemoteMrAction: (
+    mrNumber: number,
+    mergeMethod: "merge" | "squash" | "rebase",
+    removeSourceBranch: boolean
+  ) => Promise<void>;
 
   openCleanBranchesModal: () => void;
   closeCleanBranchesModal: () => void;
@@ -715,6 +753,14 @@ export const useRepoStore = create<RepoState>((set, get) => {
     createTagPresetTarget: null,
     createStashModalOpen: false,
     checkoutStashPrompt: null,
+    conflictResolverOpen: false,
+    worktreeModalOpen: false,
+    bisectModalOpen: false,
+    releaseAssistantOpen: false,
+    workflowConfigModalOpen: false,
+    commandPaletteOpen: false,
+    workflowMacroOpen: false,
+    workspaceSyncModalOpen: false,
 
     ...projectSessionToTop(null),
 
@@ -1233,6 +1279,84 @@ export const useRepoStore = create<RepoState>((set, get) => {
       } catch (err) {
         set({ batchRunning: false });
         get().pushToast("error", `批量 Fetch 失败: ${String(err)}`);
+      }
+    },
+
+    batchPullRepos: async (repoPaths) => {
+      if (repoPaths.length === 0) return;
+      if (get().isDemoMode || repoPaths.every((p) => p.startsWith("demo://"))) {
+        get().pushToast("info", "演示仓库不支持真实批量 Pull");
+        return;
+      }
+      set({ batchRunning: true, batchResults: [] });
+      try {
+        const res = await api.batchPullRepositories(repoPaths);
+        set({ batchRunning: false, batchResults: res });
+        const okCount = res.filter((r) => r.ok).length;
+        get().pushToast(
+          okCount === res.length ? "success" : "info",
+          `批量 Pull 完成：${okCount}/${res.length} 个仓库更新成功`
+        );
+        for (const r of res) {
+          if (r.ok) void get().openRepo(r.repoPath, true, false);
+        }
+      } catch (err) {
+        set({ batchRunning: false });
+        get().pushToast("error", `批量 Pull 失败: ${String(err)}`);
+      }
+    },
+
+    batchCheckoutRepos: async (repoPaths, branchName) => {
+      if (repoPaths.length === 0 || !branchName.trim()) return;
+      if (get().isDemoMode || repoPaths.every((p) => p.startsWith("demo://"))) {
+        get().pushToast("info", "演示仓库不支持真实批量切换分支");
+        return;
+      }
+      set({ batchRunning: true, batchResults: [] });
+      try {
+        const res = await api.batchCheckoutRepositories(repoPaths, branchName);
+        set({ batchRunning: false, batchResults: res });
+        const okCount = res.filter((r) => r.ok).length;
+        get().pushToast(
+          okCount === res.length ? "success" : "info",
+          `批量切换分支完成：${okCount}/${res.length} 个仓库已切至 ${branchName}`
+        );
+        for (const r of res) {
+          if (r.ok) void get().openRepo(r.repoPath, true, false);
+        }
+      } catch (err) {
+        set({ batchRunning: false });
+        get().pushToast("error", `批量切换分支失败: ${String(err)}`);
+      }
+    },
+
+    batchRebuildTestRepos: async (repoPaths, dryRun, pushForce) => {
+      if (repoPaths.length === 0) return;
+      if (get().isDemoMode || repoPaths.every((p) => p.startsWith("demo://"))) {
+        get().pushToast("info", "演示仓库不支持真实批量重组 test");
+        return;
+      }
+      set({ batchRunning: true, batchResults: [] });
+      try {
+        const res = await api.batchRebuildTestRepositories(
+          repoPaths,
+          dryRun,
+          pushForce
+        );
+        set({ batchRunning: false, batchResults: res });
+        const okCount = res.filter((r) => r.ok).length;
+        get().pushToast(
+          okCount === res.length ? "success" : "info",
+          `批量重组 test 完成：${okCount}/${res.length} 个仓库成功`
+        );
+        if (!dryRun) {
+          for (const r of res) {
+            if (r.ok) void get().openRepo(r.repoPath, true, false);
+          }
+        }
+      } catch (err) {
+        set({ batchRunning: false });
+        get().pushToast("error", `批量重组 test 失败: ${String(err)}`);
       }
     },
 
@@ -1996,6 +2120,34 @@ export const useRepoStore = create<RepoState>((set, get) => {
       }
     },
 
+    applyHunkAction: async (patchText, mode, filePath) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下不支持 Hunk 局部修改");
+        return;
+      }
+      const cached = mode === "stage" || mode === "unstage";
+      const reverse = mode === "unstage" || mode === "discard";
+      try {
+        await api.applyHunkPatch(path, patchText, cached, reverse);
+        const label =
+          mode === "stage"
+            ? "已暂存选中代码块"
+            : mode === "unstage"
+            ? "已取消暂存选中代码块"
+            : "已丢弃选中代码块改动";
+        get().pushToast("success", label);
+        await get().loadWorkingStatus(path);
+        if (filePath) {
+          await get().loadWorkingFileDiff(filePath, mode === "unstage");
+        }
+      } catch (err) {
+        get().pushToast("error", String(err));
+      }
+    },
+
     commitChangesAction: async (message, amend, pushAfter) => {
       const path = get().activeRepoPath;
       if (!path || path === "__overview__") return false;
@@ -2533,6 +2685,45 @@ export const useRepoStore = create<RepoState>((set, get) => {
 
     closeBackupsModal: () => set({ backupsModalOpen: false }),
 
+    openConflictResolver: () => set({ conflictResolverOpen: true }),
+    closeConflictResolver: () => set({ conflictResolverOpen: false }),
+    openWorktreeModal: () => set({ worktreeModalOpen: true }),
+    closeWorktreeModal: () => set({ worktreeModalOpen: false }),
+    openBisectModal: () => set({ bisectModalOpen: true }),
+    closeBisectModal: () => set({ bisectModalOpen: false }),
+    openReleaseAssistant: () => set({ releaseAssistantOpen: true }),
+    closeReleaseAssistant: () => set({ releaseAssistantOpen: false }),
+    openWorkflowConfigModal: () => set({ workflowConfigModalOpen: true }),
+    closeWorkflowConfigModal: () => set({ workflowConfigModalOpen: false }),
+    openCommandPalette: () => set({ commandPaletteOpen: true }),
+    closeCommandPalette: () => set({ commandPaletteOpen: false }),
+    openWorkflowMacroModal: () => set({ workflowMacroOpen: true }),
+    closeWorkflowMacroModal: () => set({ workflowMacroOpen: false }),
+    openWorkspaceSyncModal: () => set({ workspaceSyncModalOpen: true }),
+    closeWorkspaceSyncModal: () => set({ workspaceSyncModalOpen: false }),
+
+    mergeRemoteMrAction: async (mrNumber, mergeMethod, removeSourceBranch) => {
+      const path = get().activeRepoPath;
+      if (!path || path === "__overview__") return;
+      const session = get().sessions[path];
+      if (!session || session.isDemoMode) {
+        get().pushToast("info", "演示模式下不支持在平台合并 MR/PR");
+        return;
+      }
+      try {
+        const msg = await api.mergeRemoteMr(
+          path,
+          mrNumber,
+          mergeMethod,
+          removeSourceBranch
+        );
+        get().pushToast("success", msg);
+        await get().openRepo(path, true, true);
+      } catch (err) {
+        get().pushToast("error", String(err));
+      }
+    },
+
     rollbackToSnapshot: async (backupRef, targetBranch) => {
       const path = get().activeRepoPath;
       if (!path || path === "__overview__") return;
@@ -3007,5 +3198,6 @@ export const useRepoStore = create<RepoState>((set, get) => {
         get().pushToast("error", String(err));
       }
     },
+
   };
 });

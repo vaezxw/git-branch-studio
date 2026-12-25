@@ -33,6 +33,7 @@ export interface UnifiedDiffRow {
   codeText: string;
   oldLine: number | null;
   newLine: number | null;
+  hunkPatch?: string;
 }
 
 export interface SplitDiffCell {
@@ -43,12 +44,13 @@ export interface SplitDiffCell {
 
 export type SplitDiffRow =
   | { kind: "meta"; text: string }
-  | { kind: "hunk"; text: string }
+  | { kind: "hunk"; text: string; hunkPatch?: string }
   | { kind: "pair"; left: SplitDiffCell; right: SplitDiffCell };
 
 export interface ParsedDiff {
   unified: UnifiedDiffRow[];
   split: SplitDiffRow[];
+  isSyntheticNewFile: boolean;
 }
 
 export function detectCodeLang(filePath: string): DiffCodeLang {
@@ -82,6 +84,34 @@ export function parseUnifiedDiff(diffText: string): ParsedDiff {
   let newLine = 0;
   let delBuf: Array<{ lineNum: number; text: string }> = [];
   let addBuf: Array<{ lineNum: number; text: string }> = [];
+
+  const fileHeaderLines: string[] = [];
+  let hasDiffGitHeader = false;
+  let hasDevNullMinus = false;
+  let currentHunkUnifiedIdx: number | null = null;
+  let currentHunkSplitIdx: number | null = null;
+  let currentHunkLines: string[] = [];
+
+  const finalizeCurrentHunk = () => {
+    if (
+      currentHunkUnifiedIdx !== null &&
+      currentHunkLines.length > 0 &&
+      fileHeaderLines.some((l) => l.startsWith("--- ")) &&
+      fileHeaderLines.some((l) => l.startsWith("+++ "))
+    ) {
+      const patch = [...fileHeaderLines, ...currentHunkLines].join("\n") + "\n";
+      unified[currentHunkUnifiedIdx].hunkPatch = patch;
+      if (currentHunkSplitIdx !== null) {
+        const sRow = split[currentHunkSplitIdx];
+        if (sRow && sRow.kind === "hunk") {
+          sRow.hunkPatch = patch;
+        }
+      }
+    }
+    currentHunkUnifiedIdx = null;
+    currentHunkSplitIdx = null;
+    currentHunkLines = [];
+  };
 
   const flushBuffers = () => {
     const count = Math.max(delBuf.length, addBuf.length);
@@ -122,6 +152,15 @@ export function parseUnifiedDiff(diffText: string): ParsedDiff {
 
     if (isMeta) {
       flushBuffers();
+      finalizeCurrentHunk();
+      if (line.startsWith("diff --git")) {
+        hasDiffGitHeader = true;
+        fileHeaderLines.length = 0;
+      }
+      if (line.startsWith("--- /dev/null")) {
+        hasDevNullMinus = true;
+      }
+      fileHeaderLines.push(line);
       unified.push({
         kind: "meta",
         text: line,
@@ -135,11 +174,15 @@ export function parseUnifiedDiff(diffText: string): ParsedDiff {
 
     if (line.startsWith("@@")) {
       flushBuffers();
+      finalizeCurrentHunk();
       const match = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
       if (match) {
         oldLine = Number(match[1]);
         newLine = Number(match[2]);
       }
+      currentHunkUnifiedIdx = unified.length;
+      currentHunkSplitIdx = split.length;
+      currentHunkLines = [line];
       unified.push({
         kind: "hunk",
         text: line,
@@ -153,6 +196,9 @@ export function parseUnifiedDiff(diffText: string): ParsedDiff {
 
     if (line.startsWith("\\ No newline at end of file")) {
       flushBuffers();
+      if (currentHunkUnifiedIdx !== null) {
+        currentHunkLines.push(line);
+      }
       unified.push({
         kind: "meta",
         text: line,
@@ -162,6 +208,10 @@ export function parseUnifiedDiff(diffText: string): ParsedDiff {
       });
       split.push({ kind: "meta", text: line });
       continue;
+    }
+
+    if (currentHunkUnifiedIdx !== null) {
+      currentHunkLines.push(line);
     }
 
     if (line.startsWith("-")) {
@@ -211,7 +261,9 @@ export function parseUnifiedDiff(diffText: string): ParsedDiff {
   }
 
   flushBuffers();
-  return { unified, split };
+  finalizeCurrentHunk();
+  const isSyntheticNewFile = hasDevNullMinus && !hasDiffGitHeader;
+  return { unified, split, isSyntheticNewFile };
 }
 
 const KEYWORDS_BY_LANG: Record<DiffCodeLang, Set<string>> = {

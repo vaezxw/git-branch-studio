@@ -205,3 +205,33 @@ pub fn save_workflow_config<P: AsRef<Path>>(
         .map_err(|e| format!("写入 {} 失败: {}", WORKFLOW_CONFIG_FILENAME, e))?;
     Ok(file_path.to_string_lossy().into_owned())
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncWorkflowConfigItem {
+    pub repo_path: String,
+    pub ok: bool,
+    pub message: String,
+}
+
+/// 将指定规则配置批量同步写入多个目标仓库根目录
+pub fn sync_workflow_config_to_repos(
+    config: &WorkflowConfig,
+    target_repos: &[String],
+) -> Vec<SyncWorkflowConfigItem> {
+    target_repos
+        .iter()
+        .map(|repo| match save_workflow_config(repo, config) {
+            Ok(p) => SyncWorkflowConfigItem {
+                repo_path: repo.clone(),
+                ok: true,
+                message: format!("已更新 {}", p),
+            },
+            Err(e) => SyncWorkflowConfigItem {
+                repo_path: repo.clone(),
+                ok: false,
+                message: e,
+            },
+        })
+        .collect()
+}

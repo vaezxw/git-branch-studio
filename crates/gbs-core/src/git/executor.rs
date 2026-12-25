@@ -301,6 +301,28 @@ impl GitExecutor {
         ))
     }
 
+    /// 带标准输入执行的 git 命令（用于 git apply 等需要通过 stdin 传入 patch 的命令）
+    pub async fn run_with_stdin<P: AsRef<Path>>(
+        repo_path: P,
+        args: &[&str],
+        stdin_bytes: &[u8],
+    ) -> Result<GitOutput, GitError> {
+        use tokio::io::AsyncWriteExt;
+
+        let mut cmd = Self::build_raw_command(repo_path.as_ref(), args, true);
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let mut child = cmd.spawn()?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(stdin_bytes).await?;
+            stdin.shutdown().await?;
+        }
+        let output = child.wait_with_output().await?;
+        Ok(Self::into_git_output(output))
+    }
+
     fn into_git_output(output: std::process::Output) -> GitOutput {
         let exit_code = output.status.code().unwrap_or(-1);
         let stdout = String::from_utf8_lossy(&output.stdout).into_owned();

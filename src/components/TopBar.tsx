@@ -2,22 +2,30 @@ import {
   AlertTriangle,
   ArrowDownToLine,
   ArrowUpFromLine,
+  Briefcase,
+  Bug,
   CloudDownload,
+  Command,
   FileCode2,
+  FolderGit2,
   GitBranch,
+  GitMerge,
   HelpCircle,
   History,
   Layers,
   ListTree,
   Plus,
   RefreshCw,
+  Rocket,
   Settings2,
   ShieldAlert,
   Users,
   Wrench,
+  Zap,
 } from "lucide-react";
 import { useState } from "react";
 import { useRepoStore, type WorkspaceTab } from "../stores/useRepoStore";
+import { useContextMenuStore } from "./ContextMenu";
 import { HelpModal } from "./HelpModal";
 
 const TABS: { id: WorkspaceTab; label: string; icon: typeof Layers }[] = [
@@ -50,7 +58,16 @@ export function TopBar() {
     openRebuildModal,
     openBackupsModal,
     openPlatformModal,
+    openConflictResolver,
+    openWorktreeModal,
+    openBisectModal,
+    openReleaseAssistant,
+    openWorkflowConfigModal,
+    openCommandPalette,
+    openWorkflowMacroModal,
+    openWorkspaceSyncModal,
   } = useRepoStore();
+  const openMenu = useContextMenuStore((s) => s.openMenu);
 
   if (!snapshot) return null;
 
@@ -231,7 +248,7 @@ export function TopBar() {
         <button
           onClick={() => void openBackupsModal()}
           className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#161D2B] hover:bg-[#1E2738] border border-[#263147] text-slate-300 text-xs transition-colors cursor-pointer"
-          title="操作前快照历史与一键回滚"
+          title="操作前快照历史 & Reflog 时光机"
         >
           <History className="w-3.5 h-3.5 text-slate-400" />
           {backups.length > 0 && (
@@ -239,6 +256,90 @@ export function TopBar() {
               {backups.length}
             </span>
           )}
+        </button>
+
+        <button
+          type="button"
+          onClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            openMenu(
+              {
+                clientX: rect.left,
+                clientY: rect.bottom + 6,
+                preventDefault: () => {},
+                stopPropagation: () => {},
+              } as unknown as React.MouseEvent,
+              [
+                { type: "header", id: "tb-tools", label: "Git 进阶工具箱" },
+                {
+                  id: "tb-conflict",
+                  label: "三路冲突解决器...",
+                  icon: <GitMerge className="w-3.5 h-3.5 text-rose-400" />,
+                  onSelect: () => openConflictResolver(),
+                },
+                {
+                  id: "tb-worktree",
+                  label: "并行 Worktree 工作区...",
+                  icon: <FolderGit2 className="w-3.5 h-3.5 text-cyan-400" />,
+                  onSelect: () => openWorktreeModal(),
+                },
+                {
+                  id: "tb-bisect",
+                  label: "Git Bisect 二分排查...",
+                  icon: <Bug className="w-3.5 h-3.5 text-amber-400" />,
+                  onSelect: () => openBisectModal(),
+                },
+                {
+                  id: "tb-reflog",
+                  label: "安全快照 & Reflog 时光机...",
+                  icon: <History className="w-3.5 h-3.5 text-emerald-400" />,
+                  onSelect: () => void openBackupsModal(),
+                },
+                { type: "divider", id: "tb-div" },
+                {
+                  id: "tb-release",
+                  label: "发版助手 (Release Notes & Tag)...",
+                  icon: <Rocket className="w-3.5 h-3.5 text-cyan-400" />,
+                  onSelect: () => openReleaseAssistant(),
+                },
+                {
+                  id: "tb-macro",
+                  label: "一键工作流宏 (组合动作)...",
+                  icon: <Zap className="w-3.5 h-3.5 text-amber-300" />,
+                  onSelect: () => openWorkflowMacroModal(),
+                },
+                {
+                  id: "tb-wf-config",
+                  label: "分支治理规范编辑器...",
+                  icon: <FileCode2 className="w-3.5 h-3.5 text-sky-400" />,
+                  onSelect: () => openWorkflowConfigModal(),
+                },
+                {
+                  id: "tb-sync-prefs",
+                  label: "Issue 链接与配置导出/导入...",
+                  icon: <Settings2 className="w-3.5 h-3.5 text-slate-300" />,
+                  onSelect: () => openWorkspaceSyncModal(),
+                },
+              ]
+            );
+          }}
+          className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#161D2B] hover:bg-[#1E2738] border border-[#263147] text-slate-300 text-xs transition-colors cursor-pointer"
+          title="Git 进阶工具箱（冲突解决器 / Worktree / Bisect / 发版助手 / 工作流宏）"
+        >
+          <Briefcase className="w-3.5 h-3.5 text-cyan-400" />
+          <span className="hidden xl:inline">工具箱</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={openCommandPalette}
+          className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#161D2B] hover:bg-[#1E2738] border border-[#263147] text-slate-300 text-xs transition-colors cursor-pointer"
+          title="全局命令面板 (Ctrl+K)"
+        >
+          <Command className="w-3.5 h-3.5 text-slate-400" />
+          <span className="hidden xl:inline font-mono-code text-[10px] text-slate-400">
+            Ctrl+K
+          </span>
         </button>
 
         <button

@@ -7,6 +7,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import { createPortal } from "react-dom";
 
 interface HelpModalProps {
   open: boolean;
@@ -55,7 +56,7 @@ const STEPS = [
 export function HelpModal({ open, onClose }: HelpModalProps) {
   if (!open) return null;
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="w-full max-w-2xl rounded-2xl border border-[#253046] bg-[#121721] shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
         <div className="px-5 py-4 border-b border-[#1E2636] flex items-center justify-between">
@@ -98,6 +99,7 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

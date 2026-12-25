@@ -22,6 +22,13 @@ interface DiffViewerProps {
   fileDiff: FileDiffView | null;
   loading?: boolean;
   emptyHint?: string;
+  hunkActions?: {
+    mode: "unstaged" | "staged";
+    onStageHunk?: (patchText: string) => void;
+    onUnstageHunk?: (patchText: string) => void;
+    onDiscardHunk?: (patchText: string) => void;
+    busy?: boolean;
+  };
 }
 
 type DiffLayout = "unified" | "split";
@@ -82,6 +89,7 @@ export function DiffViewer({
   fileDiff,
   loading = false,
   emptyHint = "请点击左侧改动文件查看代码 Diff 与完整内容",
+  hunkActions,
 }: DiffViewerProps) {
   const [mode, setMode] = useState<"diff" | "content">("diff");
   const [layout, setLayout] = useState<DiffLayout>(loadDiffLayout);
@@ -263,13 +271,64 @@ export function DiffViewer({
                     );
                   }
                   if (row.kind === "hunk") {
+                    const showHunkBtns =
+                      Boolean(hunkActions) &&
+                      !parsed.isSyntheticNewFile &&
+                      Boolean(row.hunkPatch);
                     return (
                       <tr key={idx} className="bg-cyan-500/10 text-cyan-300">
                         <td
                           colSpan={4}
-                          className="px-3 py-0.5 text-[11px] whitespace-pre-wrap break-all border-y border-[#171E2C]/60"
+                          className="px-3 py-1 text-[11px] whitespace-pre-wrap break-all border-y border-[#171E2C]/60"
                         >
-                          {row.text}
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate">{row.text}</span>
+                            {showHunkBtns && hunkActions && row.hunkPatch && (
+                              <div className="flex items-center gap-1.5 shrink-0 font-sans">
+                                {hunkActions.mode === "unstaged" ? (
+                                  <>
+                                    {hunkActions.onStageHunk && (
+                                      <button
+                                        type="button"
+                                        disabled={hunkActions.busy}
+                                        onClick={() =>
+                                          hunkActions.onStageHunk?.(row.hunkPatch!)
+                                        }
+                                        className="px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-500/40 text-emerald-200 text-[10px] cursor-pointer disabled:opacity-40"
+                                      >
+                                        + 暂存此块
+                                      </button>
+                                    )}
+                                    {hunkActions.onDiscardHunk && (
+                                      <button
+                                        type="button"
+                                        disabled={hunkActions.busy}
+                                        onClick={() =>
+                                          hunkActions.onDiscardHunk?.(row.hunkPatch!)
+                                        }
+                                        className="px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/35 text-rose-200 text-[10px] cursor-pointer disabled:opacity-40"
+                                      >
+                                        丢弃此块
+                                      </button>
+                                    )}
+                                  </>
+                                ) : (
+                                  hunkActions.onUnstageHunk && (
+                                    <button
+                                      type="button"
+                                      disabled={hunkActions.busy}
+                                      onClick={() =>
+                                        hunkActions.onUnstageHunk?.(row.hunkPatch!)
+                                      }
+                                      className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-500/40 text-amber-200 text-[10px] cursor-pointer disabled:opacity-40"
+                                    >
+                                      - 取消暂存此块
+                                    </button>
+                                  )
+                                )}
+                              </div>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -366,7 +425,60 @@ export function DiffViewer({
                         {row.newLine ?? ""}
                       </td>
                       <td className="px-3 whitespace-pre">
-                        {row.kind === "meta" || row.kind === "hunk" ? (
+                        {row.kind === "hunk" ? (
+                          <div className="flex items-center justify-between gap-2 py-0.5">
+                            <span className="truncate">{row.text || " "}</span>
+                            {Boolean(hunkActions) &&
+                              !parsed.isSyntheticNewFile &&
+                              Boolean(row.hunkPatch) &&
+                              hunkActions &&
+                              row.hunkPatch && (
+                                <div className="flex items-center gap-1.5 shrink-0 font-sans">
+                                  {hunkActions.mode === "unstaged" ? (
+                                    <>
+                                      {hunkActions.onStageHunk && (
+                                        <button
+                                          type="button"
+                                          disabled={hunkActions.busy}
+                                          onClick={() =>
+                                            hunkActions.onStageHunk?.(row.hunkPatch!)
+                                          }
+                                          className="px-2 py-0.5 rounded bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-500/40 text-emerald-200 text-[10px] cursor-pointer disabled:opacity-40"
+                                        >
+                                          + 暂存此块
+                                        </button>
+                                      )}
+                                      {hunkActions.onDiscardHunk && (
+                                        <button
+                                          type="button"
+                                          disabled={hunkActions.busy}
+                                          onClick={() =>
+                                            hunkActions.onDiscardHunk?.(row.hunkPatch!)
+                                          }
+                                          className="px-2 py-0.5 rounded bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/35 text-rose-200 text-[10px] cursor-pointer disabled:opacity-40"
+                                        >
+                                          丢弃此块
+                                        </button>
+                                      )}
+                                    </>
+                                  ) : (
+                                    hunkActions.onUnstageHunk && (
+                                      <button
+                                        type="button"
+                                        disabled={hunkActions.busy}
+                                        onClick={() =>
+                                          hunkActions.onUnstageHunk?.(row.hunkPatch!)
+                                        }
+                                        className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 border border-amber-500/40 text-amber-200 text-[10px] cursor-pointer disabled:opacity-40"
+                                      >
+                                        - 取消暂存此块
+                                      </button>
+                                    )
+                                  )}
+                                </div>
+                              )}
+                          </div>
+                        ) : row.kind === "meta" ? (
                           row.text || " "
                         ) : (
                           <>

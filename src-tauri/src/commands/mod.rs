@@ -1,3 +1,7 @@
+use gbs_core::git::advanced::{
+    self, BisectStatus, ConflictState, FileConflictData, RebasePlanEntry, ReflogItem,
+    ReleaseNotesReport, WorktreeItem,
+};
 use gbs_core::git::analyzer::{
     self, CommitItem, HotfixSyncReport, MergePreviewResult, RepoSnapshot, RepoSummaryItem,
     ScannedRepoItem,
@@ -11,8 +15,8 @@ use gbs_core::git::operations::{
     RebuildTestResult,
 };
 use gbs_core::git::workbench::{
-    self, CommitDetail, CommitGraphResponse, FileDiffView, PullBranchOptions, PullBranchResult,
-    WorkingTreeStatus,
+    self, CommitCompareResult, CommitDetail, CommitGraphResponse, FileDiffView, FileHistoryItem,
+    PullBranchOptions, PullBranchResult, StagedRiskReport, WorkingTreeStatus,
 };
 use gbs_core::git::worktree::RepoLockRegistry;
 use gbs_core::platform::{
@@ -20,7 +24,10 @@ use gbs_core::platform::{
     SaveAccountPayload,
 };
 use gbs_core::watcher::{RepoWatchEvent, RepoWatcherState, WatchEventSink};
-use gbs_core::workflow::config::{load_workflow_config, save_workflow_config};
+use gbs_core::workflow::config::{
+    load_workflow_config, save_workflow_config, sync_workflow_config_to_repos,
+    SyncWorkflowConfigItem, WorkflowConfig,
+};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1042,4 +1049,280 @@ pub async fn collect_multi_repo_commits(
         all_branches,
     )
     .await
+}
+
+#[tauri::command]
+pub async fn apply_hunk_patch(
+    locks: State<'_, RepoLockRegistry>,
+    repo_path: String,
+    patch_text: String,
+    cached: bool,
+    reverse: bool,
+) -> Result<(), String> {
+    workbench::apply_hunk_patch(&locks, &repo_path, &patch_text, cached, reverse).await
+}
+
+#[tauri::command]
+pub async fn scan_staged_risks(repo_path: String) -> Result<StagedRiskReport, String> {
+    workbench::scan_staged_risks(&repo_path).await
+}
+
+#[tauri::command]
+pub async fn get_file_history(
+    repo_path: String,
+    file_path: String,
+    limit: Option<usize>,
+) -> Result<Vec<FileHistoryItem>, String> {
+    workbench::get_file_history(&repo_path, &file_path, limit).await
+}
+
+#[tauri::command]
+pub async fn compare_commits(
+    repo_path: String,
+    base_hash: String,
+    target_hash: String,
+) -> Result<CommitCompareResult, String> {
+    workbench::compare_commits(&repo_path, &base_hash, &target_hash).await
+}
+
+#[tauri::command]
+pub async fn get_compare_file_diff(
+    repo_path: String,
+    base_hash: String,
+    target_hash: String,
+    file_path: String,
+) -> Result<FileDiffView, String> {
+    workbench::get_compare_file_diff(&repo_path, &base_hash, &target_hash, &file_path).await
+}
+
+#[tauri::command]
+pub async fn get_conflict_state(repo_path: String) -> Result<ConflictState, String> {
+    advanced::get_conflict_state(&repo_path).await
+}
+
+#[tauri::command]
+pub async fn get_file_conflict_chunks(
+    repo_path: String,
+    file_path: String,
+) -> Result<FileConflictData, String> {
+    advanced::get_file_conflict_chunks(&repo_path, &file_path).await
+}
+
+#[tauri::command]
+pub async fn resolve_conflict_file(
+    locks: State<'_, RepoLockRegistry>,
+    repo_path: String,
+    file_path: String,
+    resolved_content: String,
+    stage_after: bool,
+) -> Result<(), String> {
+    advanced::resolve_conflict_file(&locks, &repo_path, &file_path, &resolved_content, stage_after)
+        .await
+}
+
+#[tauri::command]
+pub async fn continue_repo_operation(
+    locks: State<'_, RepoLockRegistry>,
+    repo_path: String,
+) -> Result<GitOpResult, String> {
+    advanced::continue_repo_operation(&locks, &repo_path).await
+}
+
+#[tauri::command]
+pub async fn abort_repo_operation(
+    locks: State<'_, RepoLockRegistry>,
+    repo_path: String,
+) -> Result<GitOpResult, String> {
+    advanced::abort_repo_operation(&locks, &repo_path).await
+}
+
+#[tauri::command]
+pub async fn get_reflog(repo_path: String, limit: Option<usize>) -> Result<Vec<ReflogItem>, String> {
+    advanced::get_reflog(&repo_path, limit).await
+}
+
+#[tauri::command]
+pub async fn restore_reflog_branch(
+    locks: State<'_, RepoLockRegistry>,
+    repo_path: String,
+    target_hash: String,
+    new_branch_name: String,
+    checkout: bool,
+) -> Result<String, String> {
+    advanced::restore_reflog_branch(&locks, &repo_path, &target_hash, &new_branch_name, checkout)
+        .await
+}
+
+#[tauri::command]
+pub async fn list_worktrees(repo_path: String) -> Result<Vec<WorktreeItem>, String> {
+    advanced::list_worktrees(&repo_path).await
+}
+
+#[tauri::command]
+pub async fn create_parallel_worktree(
+    locks: State<'_, RepoLockRegistry>,
+    repo_path: String,
+    dir_path: String,
+    branch_name: String,
+    create_new_branch: bool,
+    base_ref: Option<String>,
+) -> Result<String, String> {
+    advanced::create_parallel_worktree(
+        &locks,
+        &repo_path,
+        &dir_path,
+        &branch_name,
+        create_new_branch,
+        base_ref.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn remove_parallel_worktree(
+    locks: State<'_, RepoLockRegistry>,
+    repo_path: String,
+    worktree_path: String,
+    force: bool,
+) -> Result<String, String> {
+    advanced::remove_parallel_worktree(&locks, &repo_path, &worktree_path, force).await
+}
+
+#[tauri::command]
+pub async fn interactive_rebase(
+    locks: State<'_, RepoLockRegistry>,
+    repo_path: String,
+    base_hash: String,
+    entries: Vec<RebasePlanEntry>,
+) -> Result<GitOpResult, String> {
+    advanced::interactive_rebase(&locks, &repo_path, &base_hash, &entries).await
+}
+
+#[tauri::command]
+pub async fn get_bisect_status(repo_path: String) -> Result<BisectStatus, String> {
+    advanced::get_bisect_status(&repo_path).await
+}
+
+#[tauri::command]
+pub async fn bisect_start(
+    locks: State<'_, RepoLockRegistry>,
+    repo_path: String,
+    bad_ref: String,
+    good_ref: String,
+) -> Result<BisectStatus, String> {
+    advanced::bisect_start(&locks, &repo_path, &bad_ref, &good_ref).await
+}
+
+#[tauri::command]
+pub async fn bisect_mark(
+    locks: State<'_, RepoLockRegistry>,
+    repo_path: String,
+    verdict: String,
+) -> Result<BisectStatus, String> {
+    advanced::bisect_mark(&locks, &repo_path, &verdict).await
+}
+
+#[tauri::command]
+pub async fn bisect_reset(
+    locks: State<'_, RepoLockRegistry>,
+    repo_path: String,
+) -> Result<BisectStatus, String> {
+    advanced::bisect_reset(&locks, &repo_path).await
+}
+
+#[tauri::command]
+pub async fn generate_release_notes(
+    repo_path: String,
+    from_ref: Option<String>,
+    to_ref: Option<String>,
+) -> Result<ReleaseNotesReport, String> {
+    advanced::generate_release_notes(&repo_path, from_ref.as_deref(), to_ref.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn batch_pull_repositories(
+    locks: State<'_, RepoLockRegistry>,
+    repo_paths: Vec<String>,
+) -> Result<Vec<BatchRepoOpItem>, String> {
+    Ok(advanced::batch_pull_repositories(&locks, &repo_paths).await)
+}
+
+#[tauri::command]
+pub async fn batch_checkout_repositories(
+    locks: State<'_, RepoLockRegistry>,
+    repo_paths: Vec<String>,
+    branch_name: String,
+) -> Result<Vec<BatchRepoOpItem>, String> {
+    Ok(advanced::batch_checkout_repositories(&locks, &repo_paths, &branch_name).await)
+}
+
+#[tauri::command]
+pub async fn batch_rebuild_test_repositories(
+    locks: State<'_, RepoLockRegistry>,
+    repo_paths: Vec<String>,
+    dry_run: bool,
+    push_force: bool,
+) -> Result<Vec<BatchRepoOpItem>, String> {
+    Ok(
+        advanced::batch_rebuild_test_repositories(&locks, &repo_paths, dry_run, push_force).await,
+    )
+}
+
+#[tauri::command]
+pub async fn merge_remote_mr(
+    app: AppHandle,
+    repo_path: String,
+    mr_number: u64,
+    merge_method: String,
+    remove_source_branch: bool,
+) -> Result<String, String> {
+    let data_dir = resolve_data_dir(&app)?;
+    let remote_url = GitExecutor::run(Path::new(&repo_path), &["remote", "get-url", "origin"])
+        .await
+        .map_err(|e| format!("读取远端地址失败: {}", e))?
+        .trim()
+        .to_string();
+    platform::merge_remote_mr(
+        &data_dir,
+        &remote_url,
+        mr_number,
+        &merge_method,
+        remove_source_branch,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn publish_remote_release(
+    app: AppHandle,
+    repo_path: String,
+    tag_name: String,
+    title: String,
+    body: String,
+    prerelease: bool,
+) -> Result<String, String> {
+    let data_dir = resolve_data_dir(&app)?;
+    let remote_url = GitExecutor::run(Path::new(&repo_path), &["remote", "get-url", "origin"])
+        .await
+        .map_err(|e| format!("读取远端地址失败: {}", e))?
+        .trim()
+        .to_string();
+    platform::publish_remote_release(&data_dir, &remote_url, &tag_name, &title, &body, prerelease)
+        .await
+}
+
+#[tauri::command]
+pub async fn save_workflow_config_cmd(
+    repo_path: String,
+    config: WorkflowConfig,
+) -> Result<String, String> {
+    save_workflow_config(&repo_path, &config)
+}
+
+#[tauri::command]
+pub async fn sync_workflow_config_to_repos_cmd(
+    config: WorkflowConfig,
+    target_repos: Vec<String>,
+) -> Result<Vec<SyncWorkflowConfigItem>, String> {
+    Ok(sync_workflow_config_to_repos(&config, &target_repos))
 }

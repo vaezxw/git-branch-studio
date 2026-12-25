@@ -16,11 +16,16 @@ import type {
   BatchBranchCleanResult,
   BatchHotfixSyncResult,
   BatchRepoOpItem,
+  BisectStatus,
+  CommitCompareResult,
   CommitDetail,
   CommitGraphResponse,
   CommitItem,
+  ConflictState,
   CreateMrRequest,
+  FileConflictData,
   FileDiffView,
+  FileHistoryItem,
   GitOpResult,
   GitProgressEvent,
   HotfixSyncReport,
@@ -31,17 +36,24 @@ import type {
   PlatformAccount,
   PullBranchOptions,
   PullBranchResult,
+  RebasePlanEntry,
   RebuildTestResult,
+  ReflogItem,
+  ReleaseNotesReport,
   RemoteMrSyncResult,
   RepoSnapshot,
   RepoSummaryItem,
   SaveAccountPayload,
   ScannedRepoItem,
+  StagedRiskReport,
   StaleBranchItem,
   StashItem,
+  SyncWorkflowConfigItem,
   TagItem,
   UninstallInfo,
+  WorkflowConfig,
   WorkingTreeStatus,
+  WorktreeItem,
 } from "../types/git";
 
 export {
@@ -689,5 +701,280 @@ export async function collectMultiRepoCommits(
     untilTs,
     excludeMerges,
     allBranches,
+  });
+}
+
+export async function applyHunkPatch(
+  repoPath: string,
+  patchText: string,
+  cached: boolean,
+  reverse: boolean
+): Promise<void> {
+  return invoke<void>("apply_hunk_patch", {
+    repoPath,
+    patchText,
+    cached,
+    reverse,
+  });
+}
+
+export async function scanStagedRisks(
+  repoPath: string
+): Promise<StagedRiskReport> {
+  return invoke<StagedRiskReport>("scan_staged_risks", { repoPath });
+}
+
+export async function getFileHistory(
+  repoPath: string,
+  filePath: string,
+  limit?: number
+): Promise<FileHistoryItem[]> {
+  return invoke<FileHistoryItem[]>("get_file_history", {
+    repoPath,
+    filePath,
+    limit: limit ?? 50,
+  });
+}
+
+export async function compareCommits(
+  repoPath: string,
+  baseHash: string,
+  targetHash: string
+): Promise<CommitCompareResult> {
+  return invoke<CommitCompareResult>("compare_commits", {
+    repoPath,
+    baseHash,
+    targetHash,
+  });
+}
+
+export async function getCompareFileDiff(
+  repoPath: string,
+  baseHash: string,
+  targetHash: string,
+  filePath: string
+): Promise<FileDiffView> {
+  return invoke<FileDiffView>("get_compare_file_diff", {
+    repoPath,
+    baseHash,
+    targetHash,
+    filePath,
+  });
+}
+
+export async function getConflictState(
+  repoPath: string
+): Promise<ConflictState> {
+  return invoke<ConflictState>("get_conflict_state", { repoPath });
+}
+
+export async function getFileConflictChunks(
+  repoPath: string,
+  filePath: string
+): Promise<FileConflictData> {
+  return invoke<FileConflictData>("get_file_conflict_chunks", {
+    repoPath,
+    filePath,
+  });
+}
+
+export async function resolveConflictFile(
+  repoPath: string,
+  filePath: string,
+  resolvedContent: string,
+  stageAfter: boolean
+): Promise<void> {
+  return invoke<void>("resolve_conflict_file", {
+    repoPath,
+    filePath,
+    resolvedContent,
+    stageAfter,
+  });
+}
+
+export async function continueRepoOperation(
+  repoPath: string
+): Promise<GitOpResult> {
+  return invoke<GitOpResult>("continue_repo_operation", { repoPath });
+}
+
+export async function abortRepoOperation(
+  repoPath: string
+): Promise<GitOpResult> {
+  return invoke<GitOpResult>("abort_repo_operation", { repoPath });
+}
+
+export async function getReflog(
+  repoPath: string,
+  limit?: number
+): Promise<ReflogItem[]> {
+  return invoke<ReflogItem[]>("get_reflog", { repoPath, limit: limit ?? 80 });
+}
+
+export async function restoreReflogBranch(
+  repoPath: string,
+  targetHash: string,
+  newBranchName: string,
+  checkout: boolean
+): Promise<string> {
+  return invoke<string>("restore_reflog_branch", {
+    repoPath,
+    targetHash,
+    newBranchName,
+    checkout,
+  });
+}
+
+export async function listWorktrees(repoPath: string): Promise<WorktreeItem[]> {
+  return invoke<WorktreeItem[]>("list_worktrees", { repoPath });
+}
+
+export async function createParallelWorktree(
+  repoPath: string,
+  dirPath: string,
+  branchName: string,
+  createNewBranch: boolean,
+  baseRef?: string | null
+): Promise<string> {
+  return invoke<string>("create_parallel_worktree", {
+    repoPath,
+    dirPath,
+    branchName,
+    createNewBranch,
+    baseRef: baseRef ?? null,
+  });
+}
+
+export async function removeParallelWorktree(
+  repoPath: string,
+  worktreePath: string,
+  force: boolean
+): Promise<string> {
+  return invoke<string>("remove_parallel_worktree", {
+    repoPath,
+    worktreePath,
+    force,
+  });
+}
+
+export async function interactiveRebase(
+  repoPath: string,
+  baseHash: string,
+  entries: RebasePlanEntry[]
+): Promise<GitOpResult> {
+  return invoke<GitOpResult>("interactive_rebase", {
+    repoPath,
+    baseHash,
+    entries,
+  });
+}
+
+export async function getBisectStatus(repoPath: string): Promise<BisectStatus> {
+  return invoke<BisectStatus>("get_bisect_status", { repoPath });
+}
+
+export async function bisectStart(
+  repoPath: string,
+  badRef: string,
+  goodRef: string
+): Promise<BisectStatus> {
+  return invoke<BisectStatus>("bisect_start", { repoPath, badRef, goodRef });
+}
+
+export async function bisectMark(
+  repoPath: string,
+  verdict: "good" | "bad" | "skip"
+): Promise<BisectStatus> {
+  return invoke<BisectStatus>("bisect_mark", { repoPath, verdict });
+}
+
+export async function bisectReset(repoPath: string): Promise<BisectStatus> {
+  return invoke<BisectStatus>("bisect_reset", { repoPath });
+}
+
+export async function generateReleaseNotes(
+  repoPath: string,
+  fromRef?: string | null,
+  toRef?: string | null
+): Promise<ReleaseNotesReport> {
+  return invoke<ReleaseNotesReport>("generate_release_notes", {
+    repoPath,
+    fromRef: fromRef ?? null,
+    toRef: toRef ?? null,
+  });
+}
+
+export async function batchPullRepositories(
+  repoPaths: string[]
+): Promise<BatchRepoOpItem[]> {
+  return invoke<BatchRepoOpItem[]>("batch_pull_repositories", { repoPaths });
+}
+
+export async function batchCheckoutRepositories(
+  repoPaths: string[],
+  branchName: string
+): Promise<BatchRepoOpItem[]> {
+  return invoke<BatchRepoOpItem[]>("batch_checkout_repositories", {
+    repoPaths,
+    branchName,
+  });
+}
+
+export async function batchRebuildTestRepositories(
+  repoPaths: string[],
+  dryRun: boolean,
+  pushForce: boolean
+): Promise<BatchRepoOpItem[]> {
+  return invoke<BatchRepoOpItem[]>("batch_rebuild_test_repositories", {
+    repoPaths,
+    dryRun,
+    pushForce,
+  });
+}
+
+export async function mergeRemoteMr(
+  repoPath: string,
+  mrNumber: number,
+  mergeMethod: "merge" | "squash" | "rebase",
+  removeSourceBranch: boolean
+): Promise<string> {
+  return invoke<string>("merge_remote_mr", {
+    repoPath,
+    mrNumber,
+    mergeMethod,
+    removeSourceBranch,
+  });
+}
+
+export async function publishRemoteRelease(
+  repoPath: string,
+  tagName: string,
+  title: string,
+  body: string,
+  prerelease: boolean
+): Promise<string> {
+  return invoke<string>("publish_remote_release", {
+    repoPath,
+    tagName,
+    title,
+    body,
+    prerelease,
+  });
+}
+
+export async function saveWorkflowConfig(
+  repoPath: string,
+  config: WorkflowConfig
+): Promise<string> {
+  return invoke<string>("save_workflow_config_cmd", { repoPath, config });
+}
+
+export async function syncWorkflowConfigToRepos(
+  config: WorkflowConfig,
+  targetRepos: string[]
+): Promise<SyncWorkflowConfigItem[]> {
+  return invoke<SyncWorkflowConfigItem[]>("sync_workflow_config_to_repos_cmd", {
+    config,
+    targetRepos,
   });
 }

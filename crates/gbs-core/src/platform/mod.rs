@@ -471,3 +471,102 @@ pub async fn create_remote_mr(
         other => Err(format!("不支持的平台类型: {}", other)),
     }
 }
+
+pub async fn merge_remote_mr(
+    data_dir: &Path,
+    remote_url: &str,
+    mr_number: u64,
+    merge_method: &str,
+    remove_source_branch: bool,
+) -> Result<String, String> {
+    let identity = parse_remote_url(remote_url)
+        .ok_or_else(|| format!("无法解析 origin 远端地址: {}", remote_url))?;
+    let accounts = load_accounts(data_dir)?;
+    let account = match_account_for_remote(&accounts, &identity)
+        .cloned()
+        .ok_or_else(|| {
+            format!(
+                "未找到域名 `{}` 对应的平台账号，请先配置 Token。",
+                identity.host
+            )
+        })?;
+    let token = load_token(&account.id)?;
+
+    match account.platform_type.as_str() {
+        "gitlab" => {
+            gitlab::merge_mr(
+                &account.host,
+                &identity.project_path,
+                &token,
+                account.insecure_tls,
+                mr_number,
+                merge_method == "squash",
+                remove_source_branch,
+            )
+            .await
+        }
+        "github" => {
+            github::merge_pr(
+                &account.host,
+                &identity.project_path,
+                &token,
+                account.insecure_tls,
+                mr_number,
+                merge_method,
+            )
+            .await
+        }
+        other => Err(format!("不支持的平台类型: {}", other)),
+    }
+}
+
+pub async fn publish_remote_release(
+    data_dir: &Path,
+    remote_url: &str,
+    tag_name: &str,
+    title: &str,
+    body: &str,
+    prerelease: bool,
+) -> Result<String, String> {
+    let identity = parse_remote_url(remote_url)
+        .ok_or_else(|| format!("无法解析 origin 远端地址: {}", remote_url))?;
+    let accounts = load_accounts(data_dir)?;
+    let account = match_account_for_remote(&accounts, &identity)
+        .cloned()
+        .ok_or_else(|| {
+            format!(
+                "未找到域名 `{}` 对应的平台账号，请先配置 Token。",
+                identity.host
+            )
+        })?;
+    let token = load_token(&account.id)?;
+
+    match account.platform_type.as_str() {
+        "gitlab" => {
+            gitlab::create_release(
+                &account.host,
+                &identity.project_path,
+                &token,
+                account.insecure_tls,
+                tag_name,
+                title,
+                body,
+            )
+            .await
+        }
+        "github" => {
+            github::create_release(
+                &account.host,
+                &identity.project_path,
+                &token,
+                account.insecure_tls,
+                tag_name,
+                title,
+                body,
+                prerelease,
+            )
+            .await
+        }
+        other => Err(format!("不支持的平台类型: {}", other)),
+    }
+}

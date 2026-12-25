@@ -214,8 +214,9 @@ button:not(:disabled):active {
 
 :root[data-theme="liquid-glass"] .bg-black\/70,
 :root[data-theme="liquid-glass"] .bg-black\/65 {
-  background-color: rgba(15, 23, 42, 0.24);
-  backdrop-filter: blur(12px);
+  background-color: rgba(15, 23, 42, 0.28);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
 }
 
 :root[data-theme="light"] .bg-emerald-500\/12,
@@ -443,7 +444,9 @@ button:not(:disabled):active {
 }
 
 :root[data-theme="liquid-glass"] .bg-\[\#111622\],
-:root[data-theme="liquid-glass"] .gbs-popover {
+:root[data-theme="liquid-glass"] .gbs-popover,
+:root[data-theme="liquid-glass"] div.fixed.inset-0.z-50 > div,
+:root[data-theme="liquid-glass"] div.fixed.inset-0.z-50 > form {
   background: linear-gradient(
     155deg,
     rgba(255, 255, 255, 0.95) 0%,

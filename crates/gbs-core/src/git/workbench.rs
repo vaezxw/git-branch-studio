@@ -60,6 +60,46 @@ pub struct WorkingTreeStatus {
     pub unstaged: Vec<WorkingFileItem>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StagedRiskItem {
+    pub path: String,
+    /// large_file | sensitive_file | debug_code | secret_leak
+    pub kind: String,
+    /// warn | high
+    pub severity: String,
+    pub message: String,
+    pub line_preview: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StagedRiskReport {
+    pub items: Vec<StagedRiskItem>,
+    pub scanned_files: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileHistoryItem {
+    pub hash: String,
+    pub short_hash: String,
+    pub subject: String,
+    pub author: String,
+    pub email: String,
+    pub timestamp: i64,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitCompareResult {
+    pub base_hash: String,
+    pub target_hash: String,
+    pub files: Vec<ChangedFile>,
+    pub ahead_count: usize,
+}
+
 pub(crate) fn sanitize_preview_text(raw: &[u8]) -> (String, bool, bool) {
     let truncated = raw.len() > MAX_PREVIEW_BYTES;
     let slice = if truncated {
@@ -1159,4 +1199,452 @@ pub async fn get_commit_graph(
     }
 
     Ok(CommitGraphResponse { commits, has_more })
+}
+
+/// 对单个 Hunk Patch 执行局部暂存（cached=true, reverse=false）、局部取消暂存（cached=true, reverse=true）或局部丢弃（cached=false, reverse=true）
+pub async fn apply_hunk_patch(
+    locks: &RepoLockRegistry,
+    raw_path: &str,
+    patch_text: &str,
+    cached: bool,
+    reverse: bool,
+) -> Result<(), String> {
+    if patch_text.trim().is_empty() {
+        return Err("Patch 内容不能为空".to_string());
+    }
+    let _guard = locks.acquire_write_lock(raw_path).await?;
+    let repo_path = Path::new(raw_path);
+
+    let mut normalized = patch_text.replace("\r\n", "\n");
+    if !normalized.ends_with('\n') {
+        normalized.push('\n');
+    }
+
+    let mut args = vec!["apply", "--unidiff-zero", "--whitespace=nowarn"];
+    if cached {
+        args.push("--cached");
+    }
+    if reverse {
+        args.push("--reverse");
+    }
+
+    let out = GitExecutor::run_with_stdin(repo_path, &args, normalized.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if out.exit_code != 0 {
+        let err_msg = out.stderr.trim();
+        return Err(if err_msg.is_empty() {
+            "应用 Hunk Patch 失败".to_string()
+        } else {
+            format!("应用 Hunk Patch 失败: {}", err_msg)
+        });
+    }
+    Ok(())
+}
+
+/// 扫描暂存区潜在提交风险（超大文件、敏感凭证文件名、新增代码中的调试语句与疑似硬编码密钥）
+pub async fn scan_staged_risks(raw_path: &str) -> Result<StagedRiskReport, String> {
+    let repo_path = Path::new(raw_path);
+    let mut items = Vec::new();
+
+    let has_head = GitExecutor::run_raw(repo_path, &["rev-parse", "--verify", "HEAD"])
+        .await
+        .map(|o| o.exit_code == 0)
+        .unwrap_or(false);
+
+    let staged_files_out = if has_head {
+        GitExecutor::run_raw(repo_path, &["diff", "--cached", "--name-status"])
+            .await
+            .map_err(|e| e.to_string())?
+    } else {
+        GitExecutor::run_raw(repo_path, &["status", "--porcelain=v1", "-uall"])
+            .await
+            .map_err(|e| e.to_string())?
+    };
+
+    let mut staged_paths: Vec<String> = Vec::new();
+    for line in staged_files_out.stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if has_head {
+            let parts: Vec<&str> = trimmed.split('\t').collect();
+            if parts.len() >= 2 {
+                let status = parts[0].chars().next().unwrap_or('M');
+                if status == 'D' {
+                    continue;
+                }
+                let file_p = parts.last().copied().unwrap_or("").trim();
+                if !file_p.is_empty() {
+                    staged_paths.push(file_p.to_string());
+                }
+            }
+        } else if line.len() >= 4 {
+            let x = line.as_bytes()[0] as char;
+            if x != ' ' && x != '?' && x != 'D' {
+                let raw_file = line[3..].trim();
+                let path = if let Some((_, new_name)) = raw_file.split_once(" -> ") {
+                    new_name.trim().trim_matches('"').to_string()
+                } else {
+                    raw_file.trim_matches('"').to_string()
+                };
+                staged_paths.push(path);
+            }
+        }
+    }
+
+    const LARGE_FILE_BYTES: u64 = 5 * 1024 * 1024;
+    for rel in &staged_paths {
+        let lower = rel.to_lowercase();
+        let file_name = Path::new(&lower)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+
+        let is_sensitive_name = file_name == ".env"
+            || file_name.starts_with(".env.")
+            || file_name.ends_with(".pem")
+            || file_name.ends_with(".key")
+            || file_name.ends_with(".p12")
+            || file_name.ends_with(".pfx")
+            || file_name == "id_rsa"
+            || file_name == "id_ed25519"
+            || file_name.contains("credentials")
+            || (file_name.contains("secret") && !file_name.ends_with(".md") && !file_name.ends_with(".ts") && !file_name.ends_with(".rs"));
+
+        if is_sensitive_name {
+            items.push(StagedRiskItem {
+                path: rel.clone(),
+                kind: "sensitive_file".to_string(),
+                severity: "high".to_string(),
+                message: "疑似环境配置或私钥凭证文件，通常不应直接提交进 Git 仓库".to_string(),
+                line_preview: None,
+            });
+        }
+
+        if let Ok(full_path) = resolve_safe_repo_child(repo_path, rel) {
+            if let Ok(meta) = std::fs::metadata(&full_path) {
+                if meta.is_file() && meta.len() >= LARGE_FILE_BYTES {
+                    let mb = meta.len() as f64 / (1024.0 * 1024.0);
+                    items.push(StagedRiskItem {
+                        path: rel.clone(),
+                        kind: "large_file".to_string(),
+                        severity: "warn".to_string(),
+                        message: format!("文件体积达到 {:.1} MB（超过 5 MB 警戒阈值），建议确认是否误暂存构建产物或大文件", mb),
+                        line_preview: None,
+                    });
+                }
+            }
+        }
+    }
+
+    // 扫描已暂存的文本 diff 新增行中的调试语句与疑似硬编码密钥
+    let diff_out = GitExecutor::run_raw(repo_path, &["diff", "--cached", "--unified=0"])
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let mut current_file = String::new();
+    let mut debug_hits_per_file: HashMap<String, usize> = HashMap::new();
+    let mut secret_hits_per_file: HashMap<String, usize> = HashMap::new();
+
+    for line in diff_out.stdout.lines() {
+        if let Some(rest) = line.strip_prefix("+++ b/") {
+            current_file = rest.trim().to_string();
+            continue;
+        }
+        if line.starts_with("+++ ") || !line.starts_with('+') || current_file.is_empty() {
+            continue;
+        }
+        let added = &line[1..];
+        let trimmed = added.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        let is_secret_leak = trimmed.contains("-----BEGIN PRIVATE KEY-----")
+            || trimmed.contains("-----BEGIN RSA PRIVATE KEY-----")
+            || trimmed.contains("ghp_")
+            || trimmed.contains("glpat-")
+            || trimmed.contains("AKIA") && trimmed.len() >= 20;
+
+        if is_secret_leak {
+            let cnt = secret_hits_per_file.entry(current_file.clone()).or_insert(0);
+            *cnt += 1;
+            if *cnt <= 2 {
+                items.push(StagedRiskItem {
+                    path: current_file.clone(),
+                    kind: "secret_leak".to_string(),
+                    severity: "high".to_string(),
+                    message: "新增代码行疑似包含明文 Token 或私钥片段".to_string(),
+                    line_preview: Some(trimmed.chars().take(120).collect()),
+                });
+            }
+        }
+
+        let lower_line = trimmed.to_lowercase();
+        let is_debug = (lower_line.contains("console.log(") && !trimmed.starts_with("//"))
+            || lower_line == "debugger;"
+            || lower_line == "debugger";
+
+        if is_debug {
+            let cnt = debug_hits_per_file.entry(current_file.clone()).or_insert(0);
+            *cnt += 1;
+            if *cnt <= 3 {
+                items.push(StagedRiskItem {
+                    path: current_file.clone(),
+                    kind: "debug_code".to_string(),
+                    severity: "warn".to_string(),
+                    message: "新增代码包含未清理的调试语句（console.log / debugger）".to_string(),
+                    line_preview: Some(trimmed.chars().take(120).collect()),
+                });
+            }
+        }
+    }
+
+    Ok(StagedRiskReport {
+        items,
+        scanned_files: staged_paths.len(),
+    })
+}
+
+/// 获取单个文件的提交变更历史（支持追踪重命名 --follow）
+pub async fn get_file_history(
+    raw_path: &str,
+    file_path: &str,
+    limit: Option<usize>,
+) -> Result<Vec<FileHistoryItem>, String> {
+    let repo_path = Path::new(raw_path);
+    let safe_limit = limit.unwrap_or(50).clamp(1, 200);
+    let limit_arg = format!("-n{}", safe_limit);
+
+    let out = GitExecutor::run_raw(
+        repo_path,
+        &[
+            "log",
+            "--follow",
+            "--name-status",
+            &limit_arg,
+            "--format=__GBS_COMMIT__%x1f%H%x1f%h%x1f%s%x1f%an%x1f%ae%x1f%at",
+            "--",
+            file_path,
+        ],
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if out.exit_code != 0 {
+        return Err(format!("读取文件历史失败: {}", out.stderr.trim()));
+    }
+
+    let mut list: Vec<FileHistoryItem> = Vec::new();
+    let mut current: Option<FileHistoryItem> = None;
+
+    for line in out.stdout.lines() {
+        if let Some(rest) = line.strip_prefix("__GBS_COMMIT__\x1f") {
+            if let Some(prev) = current.take() {
+                list.push(prev);
+            }
+            let cols: Vec<&str> = rest.split('\x1f').collect();
+            if cols.len() >= 6 {
+                current = Some(FileHistoryItem {
+                    hash: cols[0].trim().to_string(),
+                    short_hash: cols[1].trim().to_string(),
+                    subject: cols[2].trim().to_string(),
+                    author: cols[3].trim().to_string(),
+                    email: cols[4].trim().to_string(),
+                    timestamp: cols[5].trim().parse::<i64>().unwrap_or(0),
+                    status: "M".to_string(),
+                });
+            }
+            continue;
+        }
+        let trimmed = line.trim();
+        if !trimmed.is_empty() {
+            if let Some(ref mut item) = current {
+                if let Some(code) = trimmed.split('\t').next() {
+                    if let Some(ch) = code.chars().next() {
+                        item.status = ch.to_string();
+                    }
+                }
+            }
+        }
+    }
+    if let Some(last) = current.take() {
+        list.push(last);
+    }
+
+    Ok(list)
+}
+
+/// 对比任意两个 Commit（base_hash -> target_hash）的文件改动清单
+pub async fn compare_commits(
+    raw_path: &str,
+    base_hash: &str,
+    target_hash: &str,
+) -> Result<CommitCompareResult, String> {
+    let repo_path = Path::new(raw_path);
+
+    let status_out = GitExecutor::run_raw(
+        repo_path,
+        &["diff", "--name-status", base_hash, target_hash],
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    if status_out.exit_code != 0 {
+        return Err(format!("对比两次提交失败: {}", status_out.stderr.trim()));
+    }
+
+    let numstat_out = GitExecutor::run_raw(
+        repo_path,
+        &["diff", "--numstat", base_hash, target_hash],
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let mut stat_map: HashMap<String, (usize, usize)> = HashMap::new();
+    for line in numstat_out.stdout.lines() {
+        let cols: Vec<&str> = line.split('\t').collect();
+        if cols.len() >= 3 {
+            let add = cols[0].trim().parse::<usize>().unwrap_or(0);
+            let del = cols[1].trim().parse::<usize>().unwrap_or(0);
+            let path = extract_new_path_from_numstat(cols[2].trim());
+            stat_map.insert(path, (add, del));
+        }
+    }
+
+    let mut files = Vec::new();
+    for line in status_out.stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let cols: Vec<&str> = trimmed.split('\t').collect();
+        if cols.len() < 2 {
+            continue;
+        }
+        let status = cols[0].chars().next().unwrap_or('M').to_string();
+        let file_path = cols.last().copied().unwrap_or("").trim().to_string();
+        let (additions, deletions) = stat_map.get(&file_path).copied().unwrap_or((0, 0));
+        files.push(ChangedFile {
+            path: file_path,
+            status,
+            additions,
+            deletions,
+        });
+    }
+
+    let range = format!("{}..{}", base_hash, target_hash);
+    let ahead_count = GitExecutor::run_raw(repo_path, &["rev-list", "--count", &range])
+        .await
+        .ok()
+        .and_then(|o| o.stdout.trim().parse::<usize>().ok())
+        .unwrap_or(0);
+
+    Ok(CommitCompareResult {
+        base_hash: base_hash.to_string(),
+        target_hash: target_hash.to_string(),
+        files,
+        ahead_count,
+    })
+}
+
+/// 获取任意两个 Commit 之间某个文件的代码差异与目标版全文
+pub async fn get_compare_file_diff(
+    raw_path: &str,
+    base_hash: &str,
+    target_hash: &str,
+    file_path: &str,
+) -> Result<FileDiffView, String> {
+    let repo_path = Path::new(raw_path);
+    let diff_out = GitExecutor::run_raw(
+        repo_path,
+        &["diff", base_hash, target_hash, "--", file_path],
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let (diff_text, diff_binary, diff_truncated) = sanitize_preview_text(diff_out.stdout.as_bytes());
+
+    let spec = format!("{}:{}", target_hash, file_path);
+    let show_out = GitExecutor::run_raw(repo_path, &["show", &spec]).await;
+    let (file_content, content_binary, content_truncated) = match show_out {
+        Ok(o) if o.exit_code == 0 => {
+            let (txt, bin, trunc) = sanitize_preview_text(o.stdout.as_bytes());
+            (if bin { None } else { Some(txt) }, bin, trunc)
+        }
+        _ => (None, false, false),
+    };
+
+    Ok(FileDiffView {
+        file_path: file_path.to_string(),
+        diff_text,
+        file_content,
+        is_binary: diff_binary || content_binary,
+        truncated: diff_truncated || content_truncated,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn init_temp_repo() -> PathBuf {
+        let unique = format!(
+            "gbs_workbench_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let dir = std::env::temp_dir().join(unique);
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(&dir)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {:?} failed: {}", args, String::from_utf8_lossy(&out.stderr));
+        };
+        run(&["init"]);
+        run(&["config", "user.email", "test@example.com"]);
+        run(&["config", "user.name", "Test User"]);
+        std::fs::write(dir.join("app.ts"), "const a = 1;\nconst b = 2;\n").unwrap();
+        run(&["add", "-A"]);
+        run(&["commit", "-m", "init"]);
+        dir
+    }
+
+    #[tokio::test]
+    async fn test_hunk_stage_and_risk_scan_and_history() {
+        let dir = init_temp_repo();
+        let locks = RepoLockRegistry::default();
+        let path_str = dir.to_string_lossy().to_string();
+
+        // 修改 app.ts 并通过 Hunk Patch 局部暂存
+        std::fs::write(
+            dir.join("app.ts"),
+            "const a = 1;\nconsole.log('debug');\nconst b = 2;\n",
+        )
+        .unwrap();
+
+        let diff_view = get_working_file_diff(&path_str, "app.ts", false).await.unwrap();
+        assert!(diff_view.diff_text.contains("console.log"));
+
+        apply_hunk_patch(&locks, &path_str, &diff_view.diff_text, true, false)
+            .await
+            .unwrap();
+
+        let risks = scan_staged_risks(&path_str).await.unwrap();
+        assert!(risks.items.iter().any(|r| r.kind == "debug_code"));
+
+        let hist = get_file_history(&path_str, "app.ts", Some(10)).await.unwrap();
+        assert_eq!(hist.len(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

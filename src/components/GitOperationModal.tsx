@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { create } from "zustand";
+import { useRepoStore } from "../stores/useRepoStore";
 import type { GitProgressEvent } from "../types/git";
 
 export type GitOpStatus = "running" | "success" | "conflict" | "error";
@@ -159,6 +160,7 @@ export function GitOperationModal() {
   const { open, logsExpanded, session, toggleLogs, closeModal } =
     useGitOpModalStore();
   const [copied, setCopied] = useState(false);
+  const [copiedAiCtx, setCopiedAiCtx] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
   const logEndRef = useRef<HTMLDivElement>(null);
 
@@ -431,6 +433,48 @@ export function GitOperationModal() {
                   <Terminal className="w-3.5 h-3.5 text-cyan-400" />
                   <span>展示日志 ({session.logs.length})</span>
                 </button>
+              )}
+              {(isConflict || isError) && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ctx = [
+                        `### Git Branch Studio 操作异常上下文`,
+                        `- **操作**: ${session.title}`,
+                        `- **上下文**: ${session.subtitle ?? ""}`,
+                        `- **状态**: ${session.status}`,
+                        `- **信息**: ${session.message ?? session.stage}`,
+                        session.logs.length > 0
+                          ? `\n\`\`\`\n${session.logs.slice(-40).join("\n")}\n\`\`\``
+                          : "",
+                      ]
+                        .filter(Boolean)
+                        .join("\n");
+                      void navigator.clipboard?.writeText(ctx);
+                      setCopiedAiCtx(true);
+                      setTimeout(() => setCopiedAiCtx(false), 1800);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#161D2B] hover:bg-[#1E2738] border border-[#263147] text-violet-300 cursor-pointer"
+                    title="复制结构化报错与日志给 AI 辅助排查"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>{copiedAiCtx ? "已复制上下文" : "复制 AI 排错"}</span>
+                  </button>
+                  {isConflict && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeModal();
+                        useRepoStore.getState().openConflictResolver();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 font-medium cursor-pointer"
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      <span>打开冲突解决器</span>
+                    </button>
+                  )}
+                </>
               )}
               <button
                 type="button"

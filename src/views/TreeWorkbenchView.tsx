@@ -15,21 +15,26 @@ import {
   Eraser,
   Eye,
   EyeOff,
+  FileClock,
   FileEdit,
   Filter,
   FolderGit,
   FolderOpen,
+  FolderTree,
   GitBranch,
   GitBranchPlus,
   GitCommitHorizontal,
   GitMerge,
   Globe,
+  List,
   Loader2,
   Minus,
   Plus,
   RotateCcw,
   Search,
   Send,
+  ShieldCheck,
+  Sparkles,
   Tag,
   Trash2,
   Undo2,
@@ -37,17 +42,30 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import * as api from "../api/tauri";
 import { safeStorage } from "../api/storage";
 import { BatchDiscardModal } from "../components/BatchDiscardModal";
 import { CommitGraphPanel } from "../components/CommitGraphPanel";
 import { copyTextToClipboard, useContextMenuStore } from "../components/ContextMenu";
 import { DiffViewer } from "../components/DiffViewer";
+import { FileHistoryModal } from "../components/FileHistoryModal";
+import { FileTreeList } from "../components/FileTreeList";
 import {
   remoteBranchToBranchInfo,
   useRepoStore,
 } from "../stores/useRepoStore";
-import type { BranchInfo, RemoteBranchInfo } from "../types/git";
+import type {
+  BranchInfo,
+  ChangedFile,
+  RemoteBranchInfo,
+  StagedRiskReport,
+  WorkingFileItem,
+} from "../types/git";
 import { formatDateTime, getRoleMeta } from "../utils/roles";
+import {
+  loadIssueLinkRules,
+  parseTextWithIssueLinks,
+} from "../utils/issueLinks";
 
 const ROLE_ORDER = [
   "production",
@@ -60,6 +78,41 @@ const ROLE_ORDER = [
 ];
 
 const LAYOUT_SIZES_KEY = "git-branch-studio:tree-panel-sizes";
+const FILE_VIEW_MODE_KEY = "git-branch-studio:file-view-mode";
+const REPO_SCOPE_MAP_KEY = "git-branch-studio:repo-commit-scopes";
+
+const COMMIT_PREFIXES = [
+  { type: "feat", label: "feat", desc: "新功能" },
+  { type: "fix", label: "fix", desc: "修复" },
+  { type: "refactor", label: "refactor", desc: "重构" },
+  { type: "style", label: "style", desc: "样式" },
+  { type: "docs", label: "docs", desc: "文档" },
+  { type: "chore", label: "chore", desc: "构建/杂项" },
+];
+
+function loadSavedRepoScope(repoPath: string): string {
+  try {
+    const raw = safeStorage.getItem(REPO_SCOPE_MAP_KEY);
+    if (!raw) return "";
+    const parsed = JSON.parse(raw) as Record<string, string>;
+    return parsed[repoPath] ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function saveRepoScopeFromMessage(repoPath: string, message: string): void {
+  const m = message.trim().match(/^[a-z]+\(([^)]+)\):/i);
+  if (!m) return;
+  try {
+    const raw = safeStorage.getItem(REPO_SCOPE_MAP_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    parsed[repoPath] = m[1].trim();
+    safeStorage.setItem(REPO_SCOPE_MAP_KEY, JSON.stringify(parsed));
+  } catch {
+    // 忽略存储异常
+  }
+}
 
 interface PanelSizes {
   left: number;
@@ -171,6 +224,7 @@ export function TreeWorkbenchView() {
     stageFilesAction,
     unstageFilesAction,
     discardFilesAction,
+    applyHunkAction,
     commitChangesAction,
     checkoutBranchAction,
     fetchAllRemote,
@@ -216,6 +270,17 @@ export function TreeWorkbenchView() {
   const [resetMenuOpen, setResetMenuOpen] = useState(false);
   const [commitBodyExpanded, setCommitBodyExpanded] = useState(false);
   const [batchDiscardOpen, setBatchDiscardOpen] = useState(false);
+  const [historyFilePath, setHistoryFilePath] = useState<string | null>(null);
+  const [fileViewMode, setFileViewMode] = useState<"flat" | "tree">(() => {
+    try {
+      return safeStorage.getItem(FILE_VIEW_MODE_KEY) === "tree" ? "tree" : "flat";
+    } catch {
+      return "flat";
+    }
+  });
+  const [hunkBusy, setHunkBusy] = useState(false);
+  const [scanningRisks, setScanningRisks] = useState(false);
+  const [riskReport, setRiskReport] = useState<StagedRiskReport | null>(null);
 
   const [confirmAction, setConfirmAction] = useState<
     | null
@@ -400,8 +465,65 @@ export function TreeWorkbenchView() {
     void loadWorkingStatus();
   };
 
-  const handleSubmitCommit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const toggleFileViewMode = () => {
+    setFileViewMode((prev) => {
+      const next = prev === "flat" ? "tree" : "flat";
+      try {
+        safeStorage.setItem(FILE_VIEW_MODE_KEY, next);
+      } catch {
+        // 忽略存储异常
+      }
+      return next;
+    });
+  };
+
+  const handleApplyPrefix = (typeName: string) => {
+    const rememberedScope = loadSavedRepoScope(snapshot.repoPath);
+    const prefix = rememberedScope
+      ? `${typeName}(${rememberedScope}): `
+      : `${typeName}: `;
+    setCommitMsg((prev) => {
+      const trimmed = prev.trimStart();
+      const replaced = trimmed.replace(
+        /^(feat|fix|refactor|style|docs|chore|perf|test|build)(\([^)]*\))?:\s*/i,
+        ""
+      );
+      return `${prefix}${replaced}`;
+    });
+  };
+
+  const handleGenerateDraftMessage = () => {
+    const staged = workingStatus?.staged ?? [];
+    if (staged.length === 0) return;
+    const dirs = new Set<string>();
+    const names: string[] = [];
+    for (const f of staged) {
+      const norm = f.path.replace(/\\/g, "/");
+      const segs = norm.split("/").filter(Boolean);
+      if (segs.length > 1) {
+        dirs.add(segs.length > 2 ? `${segs[0]}/${segs[1]}` : segs[0]);
+      }
+      names.push(segs[segs.length - 1] ?? norm);
+    }
+    const rememberedScope = loadSavedRepoScope(snapshot.repoPath);
+    const scopePart = rememberedScope ? `(${rememberedScope})` : "";
+    const hasNew = staged.some((s) => s.statusCode === "A");
+    const prefixType = hasNew ? "feat" : "fix";
+    const summaryTargets =
+      dirs.size > 0
+        ? Array.from(dirs).slice(0, 3).join("、")
+        : names.slice(0, 3).join("、");
+    const header = `${prefixType}${scopePart}: 更新 ${summaryTargets} 等 ${staged.length} 个文件`;
+    const bodyLines = staged
+      .slice(0, 12)
+      .map((s) => `- [${s.statusCode}] ${s.path}`);
+    if (staged.length > 12) {
+      bodyLines.push(`- ...其余 ${staged.length - 12} 个文件`);
+    }
+    setCommitMsg(`${header}\n\n${bodyLines.join("\n")}`);
+  };
+
+  const executeCommitNow = async () => {
     if (!commitMsg.trim() || committing) return;
     const ok = await commitChangesAction(
       commitMsg,
@@ -409,14 +531,403 @@ export function TreeWorkbenchView() {
       pushAfterCommit
     );
     if (ok) {
+      saveRepoScopeFromMessage(snapshot.repoPath, commitMsg);
       setCommitMsg("");
       setAmendCommit(false);
       setActiveWorkingFile(null);
+      setRiskReport(null);
     }
+  };
+
+  const handleScanRisks = async () => {
+    if (isDemoMode || scanningRisks) return;
+    setScanningRisks(true);
+    try {
+      const report = await api.scanStagedRisks(snapshot.repoPath);
+      setRiskReport(report);
+    } catch {
+      setRiskReport(null);
+    } finally {
+      setScanningRisks(false);
+    }
+  };
+
+  const handleSubmitCommit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!commitMsg.trim() || committing) return;
+
+    // 若暂存区存在文件且非演示模式，且当前尚未展示确认放行，先执行一次防呆体检
+    if (!isDemoMode && !amendCommit && (workingStatus?.staged.length ?? 0) > 0 && !riskReport) {
+      setScanningRisks(true);
+      try {
+        const report = await api.scanStagedRisks(snapshot.repoPath);
+        setScanningRisks(false);
+        if (report.items.length > 0) {
+          setRiskReport(report);
+          return;
+        }
+      } catch {
+        setScanningRisks(false);
+      }
+    }
+
+    await executeCommitNow();
   };
 
   const handleDiscardItem = (path: string, statusCode: string) => {
     setConfirmAction({ kind: "discard", path, statusCode });
+  };
+
+  const renderStagedRow = (
+    item: WorkingFileItem,
+    displayName: string,
+    depth: number
+  ) => {
+    const active =
+      activeWorkingFile?.path === item.path && activeWorkingFile.staged;
+    return (
+      <div
+        key={`staged:${item.path}`}
+        style={depth > 0 ? { paddingLeft: `${12 + depth * 14}px` } : undefined}
+        onClick={() => {
+          setActiveWorkingFile({ path: item.path, staged: true });
+          void loadWorkingFileDiff(item.path, true);
+        }}
+        onContextMenu={(e) => {
+          const fileName = item.path.split(/[/\\]/).pop() || item.path;
+          openMenu(e, [
+            { type: "header", id: "sf-hdr", label: fileName },
+            {
+              id: "sf-unstage",
+              label: "取消暂存 (Unstage)",
+              icon: <Minus className="w-3.5 h-3.5 text-amber-400" />,
+              onSelect: () => unstageFilesAction([item.path], false),
+            },
+            {
+              id: "sf-unstage-all",
+              label: "全部取消暂存",
+              icon: <Minus className="w-3.5 h-3.5 text-slate-400" />,
+              onSelect: () => unstageFilesAction([], true),
+            },
+            {
+              id: "sf-diff",
+              label: "查看文件 Diff",
+              icon: <Eye className="w-3.5 h-3.5 text-cyan-400" />,
+              onSelect: () => {
+                setActiveWorkingFile({ path: item.path, staged: true });
+                void loadWorkingFileDiff(item.path, true);
+              },
+            },
+            {
+              id: "sf-history",
+              label: "查看此文件变更历史...",
+              icon: <FileClock className="w-3.5 h-3.5 text-cyan-400" />,
+              onSelect: () => setHistoryFilePath(item.path),
+            },
+            { type: "divider", id: "sf-div" },
+            {
+              id: "sf-copy-path",
+              label: "复制文件路径",
+              icon: <Copy className="w-3.5 h-3.5 text-slate-400" />,
+              onSelect: () => copyTextToClipboard(item.path, "已复制文件路径"),
+            },
+            ...(!isDemoMode
+              ? [
+                  {
+                    id: "sf-open-folder",
+                    label: "在资源管理器中显示",
+                    icon: <FolderOpen className="w-3.5 h-3.5 text-amber-300" />,
+                    onSelect: () => openInFileManagerAction(item.path),
+                  },
+                  {
+                    id: "sf-open-cursor",
+                    label: "用 Cursor 打开",
+                    icon: <Code2 className="w-3.5 h-3.5 text-sky-400" />,
+                    onSelect: () => openInEditorAction("cursor", item.path),
+                  },
+                ]
+              : []),
+          ]);
+        }}
+        className={`group px-3.5 py-2 flex items-center justify-between gap-2 cursor-pointer ${
+          active ? "bg-[#172336]" : "hover:bg-[#121721]"
+        }`}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono-code text-[10px]">
+            {item.statusCode}
+          </span>
+          <span className="font-mono-code truncate text-slate-200" title={item.path}>
+            {displayName}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            void unstageFilesAction([item.path], false);
+          }}
+          className="p-1 rounded hover:bg-[#233047] text-slate-400 hover:text-amber-300 cursor-pointer"
+          title="取消暂存"
+        >
+          <Minus className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    );
+  };
+
+  const renderUnstagedRow = (
+    item: WorkingFileItem,
+    displayName: string,
+    depth: number
+  ) => {
+    const active =
+      activeWorkingFile?.path === item.path && !activeWorkingFile.staged;
+    return (
+      <div
+        key={`unstaged:${item.path}`}
+        style={depth > 0 ? { paddingLeft: `${12 + depth * 14}px` } : undefined}
+        onClick={() => {
+          setActiveWorkingFile({ path: item.path, staged: false });
+          void loadWorkingFileDiff(item.path, false);
+        }}
+        onContextMenu={(e) => {
+          const fileName = item.path.split(/[/\\]/).pop() || item.path;
+          const dotIdx = fileName.lastIndexOf(".");
+          const extPattern =
+            dotIdx > 0 && dotIdx < fileName.length - 1
+              ? `*${fileName.slice(dotIdx)}`
+              : null;
+          openMenu(e, [
+            { type: "header", id: "uf-hdr", label: fileName },
+            {
+              id: "uf-stage",
+              label: "暂存此文件 (Stage)",
+              icon: <Plus className="w-3.5 h-3.5 text-emerald-400" />,
+              onSelect: () => stageFilesAction([item.path], false),
+            },
+            {
+              id: "uf-stage-all",
+              label: "全部暂存",
+              icon: <Plus className="w-3.5 h-3.5 text-cyan-400" />,
+              onSelect: () => stageFilesAction([], true),
+            },
+            {
+              id: "uf-diff",
+              label: "查看文件 Diff",
+              icon: <Eye className="w-3.5 h-3.5 text-cyan-400" />,
+              onSelect: () => {
+                setActiveWorkingFile({ path: item.path, staged: false });
+                void loadWorkingFileDiff(item.path, false);
+              },
+            },
+            {
+              id: "uf-history",
+              label: "查看此文件变更历史...",
+              icon: <FileClock className="w-3.5 h-3.5 text-cyan-400" />,
+              onSelect: () => setHistoryFilePath(item.path),
+            },
+            { type: "divider", id: "uf-div-ignore" },
+            {
+              id: "uf-ignore-file",
+              label: "加入 .gitignore（忽略此文件）",
+              icon: <EyeOff className="w-3.5 h-3.5 text-amber-400" />,
+              disabled: isDemoMode,
+              onSelect: () => addToGitignoreAction([item.path], false),
+            },
+            ...(extPattern
+              ? [
+                  {
+                    id: "uf-ignore-ext",
+                    label: `加入 .gitignore（忽略所有 ${extPattern}）`,
+                    icon: <EyeOff className="w-3.5 h-3.5 text-amber-400" />,
+                    disabled: isDemoMode,
+                    onSelect: () => addToGitignoreAction([extPattern], false),
+                  },
+                ]
+              : []),
+            {
+              id: "uf-ignore-local",
+              label: "仅本地排除 (.git/info/exclude)",
+              icon: <EyeOff className="w-3.5 h-3.5 text-slate-400" />,
+              disabled: isDemoMode,
+              onSelect: () => addToGitignoreAction([item.path], true),
+            },
+            { type: "divider", id: "uf-div-1" },
+            {
+              id: "uf-copy-path",
+              label: "复制文件路径",
+              icon: <Copy className="w-3.5 h-3.5 text-slate-400" />,
+              onSelect: () => copyTextToClipboard(item.path, "已复制文件路径"),
+            },
+            ...(!isDemoMode
+              ? [
+                  {
+                    id: "uf-open-folder",
+                    label: "在资源管理器中显示",
+                    icon: <FolderOpen className="w-3.5 h-3.5 text-amber-300" />,
+                    onSelect: () => openInFileManagerAction(item.path),
+                  },
+                  {
+                    id: "uf-open-cursor",
+                    label: "用 Cursor 打开",
+                    icon: <Code2 className="w-3.5 h-3.5 text-sky-400" />,
+                    onSelect: () => openInEditorAction("cursor", item.path),
+                  },
+                ]
+              : []),
+            { type: "divider", id: "uf-div-2" },
+            {
+              id: "uf-discard",
+              label: "丢弃本地改动...",
+              icon: <RotateCcw className="w-3.5 h-3.5 text-rose-400" />,
+              danger: true,
+              onSelect: () => handleDiscardItem(item.path, item.statusCode),
+            },
+            {
+              id: "uf-batch-discard",
+              label: "批量勾选丢弃变更...",
+              icon: <Trash2 className="w-3.5 h-3.5 text-rose-400" />,
+              danger: true,
+              onSelect: () => setBatchDiscardOpen(true),
+            },
+          ]);
+        }}
+        className={`group px-3.5 py-2 flex items-center justify-between gap-2 cursor-pointer ${
+          active ? "bg-[#172336]" : "hover:bg-[#121721]"
+        }`}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono-code text-[10px]">
+            {item.statusCode}
+          </span>
+          <span className="font-mono-code truncate text-slate-200" title={item.path}>
+            {displayName}
+          </span>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleDiscardItem(item.path, item.statusCode);
+            }}
+            className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 cursor-pointer"
+            title="丢弃此文件本地改动"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void stageFilesAction([item.path], false);
+            }}
+            className="p-1 rounded hover:bg-[#233047] text-slate-400 hover:text-emerald-300 cursor-pointer"
+            title="暂存此文件"
+          >
+            <Plus className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const renderCommitFileRow = (
+    f: ChangedFile,
+    displayName: string,
+    depth: number
+  ) => {
+    if (!selectedCommitDetail) return null;
+    const active = activeCommitFile === f.path;
+    return (
+      <button
+        key={f.path}
+        type="button"
+        style={depth > 0 ? { paddingLeft: `${12 + depth * 14}px` } : undefined}
+        onClick={() => {
+          setActiveCommitFile(f.path);
+          if (selectedStashRef) {
+            void loadStashFileDiff(selectedStashRef, f.path);
+          } else {
+            void loadCommitFileDiff(selectedCommitDetail.hash, f.path);
+          }
+        }}
+        onContextMenu={(e) => {
+          const fileName = f.path.split(/[/\\]/).pop() || f.path;
+          openMenu(e, [
+            { type: "header", id: "cf-hdr", label: fileName },
+            {
+              id: "cf-diff",
+              label: "查看文件 Diff",
+              icon: <Eye className="w-3.5 h-3.5 text-cyan-400" />,
+              onSelect: () => {
+                setActiveCommitFile(f.path);
+                if (selectedStashRef) {
+                  void loadStashFileDiff(selectedStashRef, f.path);
+                } else {
+                  void loadCommitFileDiff(selectedCommitDetail.hash, f.path);
+                }
+              },
+            },
+            {
+              id: "cf-history",
+              label: "查看此文件变更历史...",
+              icon: <FileClock className="w-3.5 h-3.5 text-cyan-400" />,
+              onSelect: () => setHistoryFilePath(f.path),
+            },
+            {
+              id: "cf-copy-path",
+              label: "复制文件路径",
+              icon: <Copy className="w-3.5 h-3.5 text-slate-400" />,
+              onSelect: () => copyTextToClipboard(f.path, "已复制文件路径"),
+            },
+            ...(!isDemoMode
+              ? [
+                  {
+                    id: "cf-open-folder",
+                    label: "在资源管理器中显示",
+                    icon: <FolderOpen className="w-3.5 h-3.5 text-amber-300" />,
+                    onSelect: () => openInFileManagerAction(f.path),
+                  },
+                  {
+                    id: "cf-open-cursor",
+                    label: "用 Cursor 打开",
+                    icon: <Code2 className="w-3.5 h-3.5 text-sky-400" />,
+                    onSelect: () => openInEditorAction("cursor", f.path),
+                  },
+                ]
+              : []),
+          ]);
+        }}
+        className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+          active
+            ? "bg-[#172336] text-slate-100"
+            : "hover:bg-[#141B29] text-slate-300"
+        }`}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            className={`w-4 h-4 rounded flex items-center justify-center text-[10px] font-bold shrink-0 ${
+              f.status === "A"
+                ? "bg-emerald-500/20 text-emerald-300"
+                : f.status === "D"
+                ? "bg-rose-500/20 text-rose-300"
+                : "bg-amber-500/20 text-amber-300"
+            }`}
+          >
+            {f.status}
+          </span>
+          <span className="font-mono-code truncate" title={f.path}>
+            {displayName}
+          </span>
+        </div>
+        <span className="font-mono-code text-[10px] shrink-0">
+          <span className="text-emerald-400">+{f.additions}</span>{" "}
+          <span className="text-rose-400">-{f.deletions}</span>
+        </span>
+      </button>
+    );
   };
 
   const executeConfirmedAction = async () => {
@@ -1321,9 +1832,27 @@ export function TreeWorkbenchView() {
             {/* 已暂存区 */}
             <div className="flex-1 min-h-0 flex flex-col border-b border-[#1E2636]">
               <div className="px-3.5 py-2 bg-[#121721] border-b border-[#1E2636] flex items-center justify-between text-xs">
-                <span className="font-medium text-emerald-300">
-                  已暂存的改动 ({workingStatus?.staged.length ?? 0})
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="font-medium text-emerald-300">
+                    已暂存的改动 ({workingStatus?.staged.length ?? 0})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={toggleFileViewMode}
+                    className="p-1 rounded hover:bg-[#1E2636] text-slate-400 hover:text-cyan-300 cursor-pointer"
+                    title={
+                      fileViewMode === "tree"
+                        ? "切换为平铺列表"
+                        : "切换为目录树视图"
+                    }
+                  >
+                    {fileViewMode === "tree" ? (
+                      <FolderTree className="w-3.5 h-3.5 text-cyan-400" />
+                    ) : (
+                      <List className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
                 {(workingStatus?.staged.length ?? 0) > 0 && (
                   <button
                     type="button"
@@ -1343,111 +1872,31 @@ export function TreeWorkbenchView() {
                   <div className="p-6 text-center text-slate-500">
                     暂存区为空，请在下方点击「+」或「全部暂存」
                   </div>
-                ) : (
-                  workingStatus!.staged.map((item) => {
-                    const active =
-                      activeWorkingFile?.path === item.path &&
-                      activeWorkingFile.staged;
-                    return (
-                      <div
-                        key={`staged:${item.path}`}
-                        onClick={() => {
-                          setActiveWorkingFile({ path: item.path, staged: true });
-                          void loadWorkingFileDiff(item.path, true);
-                        }}
-                        onContextMenu={(e) => {
-                          const fileName =
-                            item.path.split(/[/\\]/).pop() || item.path;
-                          openMenu(e, [
-                            { type: "header", id: "sf-hdr", label: fileName },
-                            {
-                              id: "sf-unstage",
-                              label: "取消暂存 (Unstage)",
-                              icon: <Minus className="w-3.5 h-3.5 text-amber-400" />,
-                              onSelect: () => unstageFilesAction([item.path], false),
-                            },
-                            {
-                              id: "sf-unstage-all",
-                              label: "全部取消暂存",
-                              icon: <Minus className="w-3.5 h-3.5 text-slate-400" />,
-                              onSelect: () => unstageFilesAction([], true),
-                            },
-                            {
-                              id: "sf-diff",
-                              label: "查看文件 Diff",
-                              icon: <Eye className="w-3.5 h-3.5 text-cyan-400" />,
-                              onSelect: () => {
-                                setActiveWorkingFile({
-                                  path: item.path,
-                                  staged: true,
-                                });
-                                void loadWorkingFileDiff(item.path, true);
-                              },
-                            },
-                            { type: "divider", id: "sf-div" },
-                            {
-                              id: "sf-copy-path",
-                              label: "复制文件路径",
-                              icon: <Copy className="w-3.5 h-3.5 text-slate-400" />,
-                              onSelect: () =>
-                                copyTextToClipboard(
-                                  item.path,
-                                  "已复制文件路径"
-                                ),
-                            },
-                            ...(!isDemoMode
-                              ? [
-                                  {
-                                    id: "sf-open-folder",
-                                    label: "在资源管理器中显示",
-                                    icon: (
-                                      <FolderOpen className="w-3.5 h-3.5 text-amber-300" />
-                                    ),
-                                    onSelect: () =>
-                                      openInFileManagerAction(item.path),
-                                  },
-                                  {
-                                    id: "sf-open-cursor",
-                                    label: "用 Cursor 打开",
-                                    icon: (
-                                      <Code2 className="w-3.5 h-3.5 text-sky-400" />
-                                    ),
-                                    onSelect: () =>
-                                      openInEditorAction("cursor", item.path),
-                                  },
-                                ]
-                              : []),
-                          ]);
-                        }}
-                        className={`group px-3.5 py-2 flex items-center justify-between gap-2 cursor-pointer ${
-                          active ? "bg-[#172336]" : "hover:bg-[#121721]"
-                        }`}
+                ) : fileViewMode === "tree" ? (
+                  <FileTreeList
+                    items={workingStatus!.staged}
+                    getPath={(i) => i.path}
+                    renderFileRow={renderStagedRow}
+                    renderFolderActions={(folderItems) => (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void unstageFilesAction(
+                            folderItems.map((i) => i.path),
+                            false
+                          )
+                        }
+                        className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-[#233047] text-slate-400 hover:text-amber-300 cursor-pointer"
+                        title="取消暂存整个目录"
                       >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono-code text-[10px]">
-                            {item.statusCode}
-                          </span>
-                          <span
-                            className="font-mono-code truncate text-slate-200"
-                            title={item.path}
-                          >
-                            {item.path}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void unstageFilesAction([item.path], false);
-                          }}
-                          className="p-1 rounded hover:bg-[#233047] text-slate-400 hover:text-amber-300 cursor-pointer"
-                          title="取消暂存"
-                        >
-                          <Minus className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    );
-                  })
+                        <Minus className="w-3 h-3" />
+                      </button>
+                    )}
+                  />
+                ) : (
+                  workingStatus!.staged.map((item) =>
+                    renderStagedRow(item, item.path, 0)
+                  )
                 )}
               </div>
             </div>
@@ -1484,189 +1933,31 @@ export function TreeWorkbenchView() {
                   <div className="p-6 text-center text-slate-500">
                     工作区干净，没有未暂存文件
                   </div>
-                ) : (
-                  workingStatus!.unstaged.map((item) => {
-                    const active =
-                      activeWorkingFile?.path === item.path &&
-                      !activeWorkingFile.staged;
-                    return (
-                      <div
-                        key={`unstaged:${item.path}`}
-                        onClick={() => {
-                          setActiveWorkingFile({
-                            path: item.path,
-                            staged: false,
-                          });
-                          void loadWorkingFileDiff(item.path, false);
-                        }}
-                        onContextMenu={(e) => {
-                          const fileName =
-                            item.path.split(/[/\\]/).pop() || item.path;
-                          const dotIdx = fileName.lastIndexOf(".");
-                          const extPattern =
-                            dotIdx > 0 && dotIdx < fileName.length - 1
-                              ? `*${fileName.slice(dotIdx)}`
-                              : null;
-                          openMenu(e, [
-                            { type: "header", id: "uf-hdr", label: fileName },
-                            {
-                              id: "uf-stage",
-                              label: "暂存此文件 (Stage)",
-                              icon: (
-                                <Plus className="w-3.5 h-3.5 text-emerald-400" />
-                              ),
-                              onSelect: () => stageFilesAction([item.path], false),
-                            },
-                            {
-                              id: "uf-stage-all",
-                              label: "全部暂存",
-                              icon: <Plus className="w-3.5 h-3.5 text-cyan-400" />,
-                              onSelect: () => stageFilesAction([], true),
-                            },
-                            {
-                              id: "uf-diff",
-                              label: "查看文件 Diff",
-                              icon: <Eye className="w-3.5 h-3.5 text-cyan-400" />,
-                              onSelect: () => {
-                                setActiveWorkingFile({
-                                  path: item.path,
-                                  staged: false,
-                                });
-                                void loadWorkingFileDiff(item.path, false);
-                              },
-                            },
-                            { type: "divider", id: "uf-div-ignore" },
-                            {
-                              id: "uf-ignore-file",
-                              label: "加入 .gitignore（忽略此文件）",
-                              icon: (
-                                <EyeOff className="w-3.5 h-3.5 text-amber-400" />
-                              ),
-                              disabled: isDemoMode,
-                              onSelect: () =>
-                                addToGitignoreAction([item.path], false),
-                            },
-                            ...(extPattern
-                              ? [
-                                  {
-                                    id: "uf-ignore-ext",
-                                    label: `加入 .gitignore（忽略所有 ${extPattern}）`,
-                                    icon: (
-                                      <EyeOff className="w-3.5 h-3.5 text-amber-400" />
-                                    ),
-                                    disabled: isDemoMode,
-                                    onSelect: () =>
-                                      addToGitignoreAction([extPattern], false),
-                                  },
-                                ]
-                              : []),
-                            {
-                              id: "uf-ignore-local",
-                              label: "仅本地排除 (.git/info/exclude)",
-                              icon: (
-                                <EyeOff className="w-3.5 h-3.5 text-slate-400" />
-                              ),
-                              disabled: isDemoMode,
-                              onSelect: () =>
-                                addToGitignoreAction([item.path], true),
-                            },
-                            { type: "divider", id: "uf-div-1" },
-                            {
-                              id: "uf-copy-path",
-                              label: "复制文件路径",
-                              icon: <Copy className="w-3.5 h-3.5 text-slate-400" />,
-                              onSelect: () =>
-                                copyTextToClipboard(
-                                  item.path,
-                                  "已复制文件路径"
-                                ),
-                            },
-                            ...(!isDemoMode
-                              ? [
-                                  {
-                                    id: "uf-open-folder",
-                                    label: "在资源管理器中显示",
-                                    icon: (
-                                      <FolderOpen className="w-3.5 h-3.5 text-amber-300" />
-                                    ),
-                                    onSelect: () =>
-                                      openInFileManagerAction(item.path),
-                                  },
-                                  {
-                                    id: "uf-open-cursor",
-                                    label: "用 Cursor 打开",
-                                    icon: (
-                                      <Code2 className="w-3.5 h-3.5 text-sky-400" />
-                                    ),
-                                    onSelect: () =>
-                                      openInEditorAction("cursor", item.path),
-                                  },
-                                ]
-                              : []),
-                            { type: "divider", id: "uf-div-2" },
-                            {
-                              id: "uf-discard",
-                              label: "丢弃本地改动...",
-                              icon: (
-                                <RotateCcw className="w-3.5 h-3.5 text-rose-400" />
-                              ),
-                              danger: true,
-                              onSelect: () =>
-                                handleDiscardItem(item.path, item.statusCode),
-                            },
-                            {
-                              id: "uf-batch-discard",
-                              label: "批量勾选丢弃变更...",
-                              icon: (
-                                <Trash2 className="w-3.5 h-3.5 text-rose-400" />
-                              ),
-                              danger: true,
-                              onSelect: () => setBatchDiscardOpen(true),
-                            },
-                          ]);
-                        }}
-                        className={`group px-3.5 py-2 flex items-center justify-between gap-2 cursor-pointer ${
-                          active ? "bg-[#172336]" : "hover:bg-[#121721]"
-                        }`}
+                ) : fileViewMode === "tree" ? (
+                  <FileTreeList
+                    items={workingStatus!.unstaged}
+                    getPath={(i) => i.path}
+                    renderFileRow={renderUnstagedRow}
+                    renderFolderActions={(folderItems) => (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void stageFilesAction(
+                            folderItems.map((i) => i.path),
+                            false
+                          )
+                        }
+                        className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-[#233047] text-slate-400 hover:text-emerald-300 cursor-pointer"
+                        title="暂存整个目录"
                       >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono-code text-[10px]">
-                            {item.statusCode}
-                          </span>
-                          <span
-                            className="font-mono-code truncate text-slate-200"
-                            title={item.path}
-                          >
-                            {item.path}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDiscardItem(item.path, item.statusCode);
-                            }}
-                            className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 cursor-pointer"
-                            title="丢弃此文件本地改动"
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void stageFilesAction([item.path], false);
-                            }}
-                            className="p-1 rounded hover:bg-[#233047] text-slate-400 hover:text-emerald-300 cursor-pointer"
-                            title="暂存此文件"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })
+                        <Plus className="w-3 h-3" />
+                      </button>
+                    )}
+                  />
+                ) : (
+                  workingStatus!.unstaged.map((item) =>
+                    renderUnstagedRow(item, item.path, 0)
+                  )
                 )}
               </div>
             </div>
@@ -1674,8 +1965,121 @@ export function TreeWorkbenchView() {
             {/* Commit 表单区 */}
             <form
               onSubmit={handleSubmitCommit}
-              className="p-3.5 bg-[#0F141D] space-y-2.5 text-xs shrink-0"
+              className="p-3.5 bg-[#0F141D] space-y-2 text-xs shrink-0"
             >
+              {/* 规范前缀条 & 智能草稿 / 防呆体检 */}
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex flex-wrap items-center gap-1">
+                  {COMMIT_PREFIXES.map((p) => (
+                    <button
+                      key={p.type}
+                      type="button"
+                      onClick={() => handleApplyPrefix(p.type)}
+                      title={`插入规范前缀 ${p.type}: (${p.desc})`}
+                      className="px-1.5 py-0.5 rounded bg-[#161D2B] hover:bg-[#1E2738] border border-[#263147] text-[10px] font-mono-code text-cyan-300 cursor-pointer"
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={(workingStatus?.staged.length ?? 0) === 0}
+                    onClick={handleGenerateDraftMessage}
+                    title="根据暂存区改动自动生成结构化提交说明草稿"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#161D2B] hover:bg-[#1E2738] disabled:opacity-40 border border-[#263147] text-[10px] text-violet-300 cursor-pointer"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    <span>草稿</span>
+                  </button>
+                  {!isDemoMode && (
+                    <button
+                      type="button"
+                      disabled={
+                        scanningRisks || (workingStatus?.staged.length ?? 0) === 0
+                      }
+                      onClick={() => void handleScanRisks()}
+                      title="扫描暂存区大文件、敏感文件与 console.log / debugger"
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#161D2B] hover:bg-[#1E2738] disabled:opacity-40 border border-[#263147] text-[10px] text-emerald-300 cursor-pointer"
+                    >
+                      <ShieldCheck className="w-3 h-3" />
+                      <span>{scanningRisks ? "体检中" : "体检"}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {riskReport && (
+                <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-2.5 space-y-1.5 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-amber-300 flex items-center gap-1">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      {riskReport.items.length === 0
+                        ? `防呆体检通过（已扫描 ${riskReport.scannedFiles} 个暂存文件，未发现明显风险）`
+                        : `发现 ${riskReport.items.length} 项提交前风险提示`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setRiskReport(null)}
+                      className="text-slate-400 hover:text-slate-200 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  {riskReport.items.length > 0 && (
+                    <>
+                      <div className="max-h-24 overflow-auto space-y-1 pr-1">
+                        {riskReport.items.map((it, idx) => (
+                          <div
+                            key={`${it.path}:${idx}`}
+                            className="flex items-center justify-between gap-2 rounded bg-[#0B0E14] border border-[#1E2636] px-2 py-1"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-mono-code text-[10px] text-rose-300 truncate">
+                                {it.path}
+                              </div>
+                              <div className="text-[10px] text-slate-300">
+                                {it.message}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void unstageFilesAction([it.path], false);
+                                setRiskReport((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        items: prev.items.filter(
+                                          (x) => x.path !== it.path
+                                        ),
+                                      }
+                                    : null
+                                );
+                              }}
+                              className="px-1.5 py-0.5 rounded bg-[#161D2B] hover:bg-[#1E2738] border border-[#263147] text-[10px] text-amber-300 shrink-0 cursor-pointer"
+                            >
+                              撤出暂存
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="flex justify-end gap-2 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => void executeCommitNow()}
+                          disabled={committing || !commitMsg.trim()}
+                          className="px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold text-[10px] cursor-pointer"
+                        >
+                          已知晓，仍继续提交
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
               <textarea
                 rows={3}
                 value={commitMsg}
@@ -1736,6 +2140,41 @@ export function TreeWorkbenchView() {
               fileDiff={selectedFileDiff}
               loading={loadingFileDiff}
               emptyHint="点击左侧已暂存或未暂存文件，查看当前代码改动 Diff 与完整文件内容"
+              hunkActions={
+                activeWorkingFile
+                  ? {
+                      mode: activeWorkingFile.staged ? "staged" : "unstaged",
+                      busy: hunkBusy,
+                      onStageHunk: async (patchText) => {
+                        setHunkBusy(true);
+                        await applyHunkAction(
+                          patchText,
+                          "stage",
+                          activeWorkingFile.path
+                        );
+                        setHunkBusy(false);
+                      },
+                      onUnstageHunk: async (patchText) => {
+                        setHunkBusy(true);
+                        await applyHunkAction(
+                          patchText,
+                          "unstage",
+                          activeWorkingFile.path
+                        );
+                        setHunkBusy(false);
+                      },
+                      onDiscardHunk: async (patchText) => {
+                        setHunkBusy(true);
+                        await applyHunkAction(
+                          patchText,
+                          "discard",
+                          activeWorkingFile.path
+                        );
+                        setHunkBusy(false);
+                      },
+                    }
+                  : undefined
+              }
             />
           </div>
         </div>
@@ -1785,7 +2224,25 @@ export function TreeWorkbenchView() {
                           </span>
                         )}
                         <div className="text-xs font-semibold text-slate-100 break-words">
-                          {selectedCommitDetail.subject}
+                          {parseTextWithIssueLinks(
+                            selectedCommitDetail.subject,
+                            loadIssueLinkRules(),
+                            snapshot.remoteUrl
+                          ).map((seg, i) =>
+                            seg.url ? (
+                              <button
+                                key={i}
+                                type="button"
+                                onClick={() => void api.openExternalUrl(seg.url!)}
+                                className="text-cyan-300 hover:underline font-mono-code cursor-pointer"
+                                title={`打开关联单号: ${seg.url}`}
+                              >
+                                {seg.text}
+                              </button>
+                            ) : (
+                              <span key={i}>{seg.text}</span>
+                            )
+                          )}
                         </div>
                       </div>
                       {selectedCommitDetail.body &&
@@ -2008,130 +2465,40 @@ export function TreeWorkbenchView() {
                     style={{ width: sizes.files }}
                     className="shrink-0 bg-[#0F141D] flex flex-col overflow-hidden"
                   >
-                    <div className="px-3 py-2 border-b border-[#1E2636] text-[11px] font-semibold text-slate-400">
-                      改动文件清单 ({selectedCommitDetail.files.length})
+                    <div className="px-3 py-2 border-b border-[#1E2636] flex items-center justify-between text-[11px] font-semibold text-slate-400">
+                      <span>改动文件清单 ({selectedCommitDetail.files.length})</span>
+                      <button
+                        type="button"
+                        onClick={toggleFileViewMode}
+                        className="p-1 rounded hover:bg-[#1E2636] text-slate-400 hover:text-cyan-300 cursor-pointer"
+                        title={
+                          fileViewMode === "tree"
+                            ? "切换为平铺列表"
+                            : "切换为目录树视图"
+                        }
+                      >
+                        {fileViewMode === "tree" ? (
+                          <FolderTree className="w-3.5 h-3.5 text-cyan-400" />
+                        ) : (
+                          <List className="w-3.5 h-3.5" />
+                        )}
+                      </button>
                     </div>
                     <div className="flex-1 overflow-auto divide-y divide-[#151B26] text-xs">
                       {selectedCommitDetail.files.length === 0 ? (
                         <div className="p-6 text-center text-slate-500">
                           无文件改动
                         </div>
+                      ) : fileViewMode === "tree" ? (
+                        <FileTreeList
+                          items={selectedCommitDetail.files}
+                          getPath={(f) => f.path}
+                          renderFileRow={renderCommitFileRow}
+                        />
                       ) : (
-                        selectedCommitDetail.files.map((f) => {
-                          const active = activeCommitFile === f.path;
-                          return (
-                            <button
-                              key={f.path}
-                              type="button"
-                              onClick={() => {
-                                setActiveCommitFile(f.path);
-                                if (selectedStashRef) {
-                                  void loadStashFileDiff(selectedStashRef, f.path);
-                                } else {
-                                  void loadCommitFileDiff(
-                                    selectedCommitDetail.hash,
-                                    f.path
-                                  );
-                                }
-                              }}
-                              onContextMenu={(e) => {
-                                const fileName =
-                                  f.path.split(/[/\\]/).pop() || f.path;
-                                openMenu(e, [
-                                  { type: "header", id: "cf-hdr", label: fileName },
-                                  {
-                                    id: "cf-diff",
-                                    label: "查看文件 Diff",
-                                    icon: (
-                                      <Eye className="w-3.5 h-3.5 text-cyan-400" />
-                                    ),
-                                    onSelect: () => {
-                                      setActiveCommitFile(f.path);
-                                      if (selectedStashRef) {
-                                        void loadStashFileDiff(
-                                          selectedStashRef,
-                                          f.path
-                                        );
-                                      } else {
-                                        void loadCommitFileDiff(
-                                          selectedCommitDetail.hash,
-                                          f.path
-                                        );
-                                      }
-                                    },
-                                  },
-                                  {
-                                    id: "cf-copy-path",
-                                    label: "复制文件路径",
-                                    icon: (
-                                      <Copy className="w-3.5 h-3.5 text-slate-400" />
-                                    ),
-                                    onSelect: () =>
-                                      copyTextToClipboard(
-                                        f.path,
-                                        "已复制文件路径"
-                                      ),
-                                  },
-                                  ...(!isDemoMode
-                                    ? [
-                                        {
-                                          id: "cf-open-folder",
-                                          label: "在资源管理器中显示",
-                                          icon: (
-                                            <FolderOpen className="w-3.5 h-3.5 text-amber-300" />
-                                          ),
-                                          onSelect: () =>
-                                            openInFileManagerAction(f.path),
-                                        },
-                                        {
-                                          id: "cf-open-cursor",
-                                          label: "用 Cursor 打开",
-                                          icon: (
-                                            <Code2 className="w-3.5 h-3.5 text-sky-400" />
-                                          ),
-                                          onSelect: () =>
-                                            openInEditorAction("cursor", f.path),
-                                        },
-                                      ]
-                                    : []),
-                                ]);
-                              }}
-                              className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
-                                active
-                                  ? "bg-[#172336] text-slate-100"
-                                  : "hover:bg-[#141B29] text-slate-300"
-                              }`}
-                            >
-                              <div className="flex items-center gap-2 min-w-0">
-                                <span
-                                  className={`w-4 h-4 rounded flex items-center justify-center text-[10px] font-bold shrink-0 ${
-                                    f.status === "A"
-                                      ? "bg-emerald-500/20 text-emerald-300"
-                                      : f.status === "D"
-                                      ? "bg-rose-500/20 text-rose-300"
-                                      : "bg-amber-500/20 text-amber-300"
-                                  }`}
-                                >
-                                  {f.status}
-                                </span>
-                                <span
-                                  className="font-mono-code truncate"
-                                  title={f.path}
-                                >
-                                  {f.path}
-                                </span>
-                              </div>
-                              <span className="font-mono-code text-[10px] shrink-0">
-                                <span className="text-emerald-400">
-                                  +{f.additions}
-                                </span>{" "}
-                                <span className="text-rose-400">
-                                  -{f.deletions}
-                                </span>
-                              </span>
-                            </button>
-                          );
-                        })
+                        selectedCommitDetail.files.map((f) =>
+                          renderCommitFileRow(f, f.path, 0)
+                        )
                       )}
                     </div>
                   </div>
@@ -2320,6 +2687,14 @@ export function TreeWorkbenchView() {
             setActiveWorkingFile(null);
           }
         }}
+      />
+
+      <FileHistoryModal
+        open={Boolean(historyFilePath)}
+        repoPath={snapshot.repoPath}
+        filePath={historyFilePath}
+        isDemoMode={isDemoMode}
+        onClose={() => setHistoryFilePath(null)}
       />
     </div>
   );
