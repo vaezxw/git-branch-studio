@@ -63,7 +63,7 @@ export function WorkspaceSyncModal({
     a.href = url;
     a.download = `gbs-workspace-config-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
     pushToast("success", "已导出脱敏工作区配置（同时已复制到剪贴板）");
   };
 

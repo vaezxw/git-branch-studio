@@ -19,6 +19,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: "0.5.1",
+    date: "2026-12-25",
+    title: "全局资源与稳定性加固：子进程超时保护、Rebase 临时目录守卫、Watcher 上限与事件/内存防泄漏",
+    notes: `### 本版重点加固
+- **Git 子进程超时与锁保护**：为 \`run_with_stdin\`、\`run_git_noninteractive\` 与交互式 Rebase 补充 120s 超时控制与 \`kill_on_drop\`，避免钩子或凭据助手挂起导致仓库写锁长期占用。
+- **交互式 Rebase 临时目录 RAII 清理**：异常退出或完成时自动清理临时目录；遇到冲突暂停时保留消息脚本目录，确保解决冲突后点「继续 Rebase」正常执行 \`reword / squash\`。
+- **文件监听与前端防泄漏加固**：\`RepoWatcherState\` 增加最多 8 个活跃监听器的 FIFO 淘汰上限，防止多仓常驻过多 OS 句柄；修复 \`App.tsx\` 异步事件监听竞态泄漏、树形工作台拖拽缩放卸载清理、多仓切换非活跃 Diff 大文本内存释放及配置导出 Blob URL 延迟回收。`,
+  },
+  {
     version: "0.5.0",
     date: "2026-12-25",
     title: "全栈工作台能力跃升：Hunk 局部暂存/丢弃、三路冲突解决、Reflog/Rebase/Bisect/Worktree、发版助手、多仓协同与 Ctrl+K 命令面板",

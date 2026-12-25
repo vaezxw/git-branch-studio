@@ -293,12 +293,21 @@ export function TreeWorkbenchView() {
   const [deleteForce, setDeleteForce] = useState(false);
   const [deleteRemoteToo, setDeleteRemoteToo] = useState(false);
 
+  const cleanupDragRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      cleanupDragRef.current?.();
+    };
+  }, []);
+
   const startResize = (
     key: keyof PanelSizes,
     axis: "x" | "y",
     e: React.MouseEvent
   ) => {
     e.preventDefault();
+    cleanupDragRef.current?.();
     const startPos = axis === "x" ? e.clientX : e.clientY;
     const startVal = sizesRef.current[key];
     const bounds: Record<keyof PanelSizes, [number, number]> = {
@@ -323,11 +332,16 @@ export function TreeWorkbenchView() {
       });
     };
 
-    const handleUp = () => {
+    const cleanup = () => {
       window.removeEventListener("mousemove", handleMove);
       window.removeEventListener("mouseup", handleUp);
       document.body.style.cursor = "";
       document.body.style.userSelect = "";
+      cleanupDragRef.current = null;
+    };
+
+    const handleUp = () => {
+      cleanup();
       setDraggingKey(null);
       try {
         safeStorage.setItem(LAYOUT_SIZES_KEY, JSON.stringify(sizesRef.current));
@@ -336,6 +350,7 @@ export function TreeWorkbenchView() {
       }
     };
 
+    cleanupDragRef.current = cleanup;
     window.addEventListener("mousemove", handleMove);
     window.addEventListener("mouseup", handleUp);
   };

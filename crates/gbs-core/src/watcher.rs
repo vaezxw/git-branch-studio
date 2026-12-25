@@ -12,10 +12,13 @@ pub enum RepoWatchEvent {
 
 pub type WatchEventSink = Arc<dyn Fn(RepoWatchEvent) + Send + Sync>;
 
-/// 管理多个同时打开仓库的文件系统监听器
+const MAX_ACTIVE_WATCHERS: usize = 8;
+
+/// 管理多个同时打开仓库的文件系统监听器（设置上限避免多标签页常驻过多 OS 句柄）
 #[derive(Default)]
 pub struct RepoWatcherState {
     watchers: Mutex<HashMap<String, ActiveWatcher>>,
+    order: Mutex<Vec<String>>,
 }
 
 struct ActiveWatcher {
@@ -125,11 +128,19 @@ impl RepoWatcherState {
             let _ = watcher.watch(repo_root, RecursiveMode::NonRecursive);
 
             guard.insert(
-                key,
+                key.clone(),
                 ActiveWatcher {
                     _watcher: watcher,
                 },
             );
+            if let Ok(mut ord) = self.order.lock() {
+                ord.retain(|k| k != &key);
+                ord.push(key);
+                while ord.len() > MAX_ACTIVE_WATCHERS {
+                    let evicted = ord.remove(0);
+                    guard.remove(&evicted);
+                }
+            }
         }
     }
 
@@ -137,6 +148,9 @@ impl RepoWatcherState {
         let key = normalize_watch_key(repo_path);
         if let Ok(mut guard) = self.watchers.lock() {
             guard.remove(&key);
+        }
+        if let Ok(mut ord) = self.order.lock() {
+            ord.retain(|k| k != &key);
         }
     }
 }

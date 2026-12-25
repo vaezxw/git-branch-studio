@@ -857,10 +857,21 @@ export const useRepoStore = create<RepoState>((set, get) => {
         saveJsonItem(OPENED_REPOS_KEY, nextOpened);
       }
 
+      // 释放非当前活跃标签页缓存的大体积 Diff 文本，避免多仓久开后内存持续堆积
+      const trimmedSessions: Record<string, RepoSession> = {};
+      for (const [k, s] of Object.entries(state.sessions)) {
+        if (k !== repoPath && s.selectedFileDiff) {
+          trimmedSessions[k] = { ...s, selectedFileDiff: null };
+        } else {
+          trimmedSessions[k] = s;
+        }
+      }
+
       if (existing) {
         set({
           activeRepoPath: repoPath,
           openedRepoPaths: nextOpened,
+          sessions: trimmedSessions,
           ...projectSessionToTop(existing),
         });
         if (existing.selectedBranch && existing.commits.length === 0) {
@@ -876,6 +887,7 @@ export const useRepoStore = create<RepoState>((set, get) => {
         set({
           activeRepoPath: repoPath,
           openedRepoPaths: nextOpened,
+          sessions: trimmedSessions,
         });
         void get().openRepo(repoPath, false, true);
       }
@@ -1422,7 +1434,7 @@ export const useRepoStore = create<RepoState>((set, get) => {
 
     pushToast: (type, text) => {
       const id = Date.now() + Math.floor(Math.random() * 1000);
-      set((s) => ({ toasts: [...s.toasts, { id, type, text }] }));
+      set((s) => ({ toasts: [...s.toasts.slice(-5), { id, type, text }] }));
       setTimeout(() => {
         set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
       }, 4500);

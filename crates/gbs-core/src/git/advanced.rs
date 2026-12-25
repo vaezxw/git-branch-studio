@@ -9,8 +9,34 @@ use crate::workflow::rules::{check_flow_rule, classify_branch};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::process::Command;
+
+struct TempDirGuard {
+    path: PathBuf,
+    keep_on_drop: bool,
+}
+
+impl TempDirGuard {
+    fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            keep_on_drop: false,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.keep_on_drop = true;
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        if !self.keep_on_drop && self.path.exists() {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+}
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -243,9 +269,9 @@ async fn run_git_noninteractive(repo_path: &Path, args: &[&str]) -> Result<(i32,
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    let out = cmd
-        .output()
+    let out = tokio::time::timeout(Duration::from_secs(120), cmd.output())
         .await
+        .map_err(|_| "git 操作执行超时（超过 120 秒），已自动终止子进程".to_string())?
         .map_err(|e| format!("启动 git 进程失败: {}", e))?;
     Ok((
         out.status.code().unwrap_or(-1),
@@ -583,6 +609,7 @@ pub async fn interactive_rebase(
     let temp_root = std::env::temp_dir().join(format!("gbs-rebase-{}-{}", std::process::id(), nanos));
     std::fs::create_dir_all(&temp_root)
         .map_err(|e| format!("创建临时 Rebase 目录失败: {}", e))?;
+    let mut temp_guard = TempDirGuard::new(temp_root.clone());
 
     let mut todo_lines: Vec<String> = Vec::new();
     for (idx, item) in entries.iter().enumerate() {
@@ -655,11 +682,10 @@ pub async fn interactive_rebase(
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    let out = cmd
-        .output()
+    let out = tokio::time::timeout(Duration::from_secs(120), cmd.output())
         .await
+        .map_err(|_| "交互式 Rebase 执行超时（超过 120 秒），已自动终止子进程".to_string())?
         .map_err(|e| format!("执行 Rebase 失败: {}", e))?;
-    let _ = std::fs::remove_dir_all(&temp_root);
 
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -668,6 +694,10 @@ pub async fn interactive_rebase(
         .to_string();
 
     if !out.status.success() {
+        // 若因冲突暂停在 rebase 中间态，保留 temp_root 供后续继续时执行 reword/squash 的消息脚本
+        if detect_active_git_operation(repo_path).await.as_deref() == Some("rebase") {
+            temp_guard.disarm();
+        }
         return Ok(GitOpResult {
             ok: false,
             message: format!(

@@ -301,7 +301,7 @@ impl GitExecutor {
         ))
     }
 
-    /// 带标准输入执行的 git 命令（用于 git apply 等需要通过 stdin 传入 patch 的命令）
+    /// 带标准输入执行的 git 命令（用于 git apply 等需要通过 stdin 传入 patch 的命令，带 120s 超时防卡死）
     pub async fn run_with_stdin<P: AsRef<Path>>(
         repo_path: P,
         args: &[&str],
@@ -319,7 +319,12 @@ impl GitExecutor {
             stdin.write_all(stdin_bytes).await?;
             stdin.shutdown().await?;
         }
-        let output = child.wait_with_output().await?;
+        let output = tokio::time::timeout(Duration::from_secs(120), child.wait_with_output())
+            .await
+            .map_err(|_| GitError::TimedOut {
+                args: args.join(" "),
+                timeout_secs: 120,
+            })??;
         Ok(Self::into_git_output(output))
     }
 

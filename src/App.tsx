@@ -166,6 +166,7 @@ export function App() {
 
   // 订阅 Rust 多仓库文件监听事件：refs 变动刷新全仓，index 变动仅轻量刷新工作区状态
   useEffect(() => {
+    let cancelled = false;
     let unlistenRefs: (() => void) | null = null;
     let unlistenIndex: (() => void) | null = null;
     const refTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -184,7 +185,11 @@ export function App() {
       }, 300);
       refTimers.set(changedPath, nextTimer);
     }).then((fn) => {
-      unlistenRefs = fn;
+      if (cancelled) {
+        fn?.();
+      } else {
+        unlistenRefs = fn;
+      }
     });
 
     void subscribeRepoIndexChange((changedPath) => {
@@ -200,10 +205,15 @@ export function App() {
       }, 350);
       idxTimers.set(changedPath, nextTimer);
     }).then((fn) => {
-      unlistenIndex = fn;
+      if (cancelled) {
+        fn?.();
+      } else {
+        unlistenIndex = fn;
+      }
     });
 
     return () => {
+      cancelled = true;
       for (const t of refTimers.values()) clearTimeout(t);
       for (const t of idxTimers.values()) clearTimeout(t);
       refTimers.clear();
@@ -237,6 +247,7 @@ export function App() {
   // 监听 VS Code / Cursor 扩展推送的当前工作区 Git 仓库列表并自动纳管打开
   useEffect(() => {
     if (!isVscodeWebviewRuntime()) return;
+    let cancelled = false;
     let unlistenWs: (() => void) | null = null;
     void subscribeWorkspaceRepos(async (paths) => {
       if (!Array.isArray(paths) || paths.length === 0) return;
@@ -253,10 +264,15 @@ export function App() {
         }
       }
     }).then((fn) => {
-      unlistenWs = fn;
-      notifyWebviewReady();
+      if (cancelled) {
+        fn?.();
+      } else {
+        unlistenWs = fn;
+        notifyWebviewReady();
+      }
     });
     return () => {
+      cancelled = true;
       if (unlistenWs) unlistenWs();
     };
   }, []);
