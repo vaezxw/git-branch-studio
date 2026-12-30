@@ -449,6 +449,118 @@ export interface MultiRepoCommitReport {
   totalCommits: number;
 }
 
+/* ================= 跨仓提交统计、代码热力图与报表导出 ================= */
+
+export interface RepoStatsCommit {
+  hash: string;
+  shortHash: string;
+  subject: string;
+  author: string;
+  email: string;
+  timestamp: number;
+  isMerge: boolean;
+  commitType: string;
+  additions: number;
+  deletions: number;
+  filesChanged: number;
+}
+
+export interface RepoStatsGroup {
+  repoPath: string;
+  repoName: string;
+  currentBranch: string;
+  commits: RepoStatsCommit[];
+  truncated: boolean;
+  error: string | null;
+}
+
+export interface MultiRepoStatsReport {
+  detectedAuthor: string;
+  detectedEmail: string;
+  numstatIncluded: boolean;
+  groups: RepoStatsGroup[];
+  totalCommits: number;
+}
+
+/* ================= 发布大师（跨仓需求单、智能发现与预检引擎） ================= */
+
+export interface ReleaseBranchInfo {
+  name: string;
+  role: string;
+  protected: boolean;
+  isCurrent: boolean;
+  lastCommitHash: string;
+  lastCommitSubject: string;
+  lastCommitAuthor: string;
+  lastCommitEmail: string;
+  lastCommitTs: number;
+  upstream: string | null;
+  unpushed: number;
+  unpulled: number;
+  aheadOfBase: number;
+  behindOfBase: number;
+  mergedIntoBase: boolean;
+  mergedIntoIntegration: boolean;
+  changedFiles: string[];
+  issueKeys: string[];
+}
+
+export interface ReleaseRepoDiscovery {
+  repoPath: string;
+  repoName: string;
+  currentBranch: string;
+  baseBranch: string;
+  integrationBranch: string | null;
+  dirtyFiles: number;
+  activeOperation: string | null;
+  branches: ReleaseBranchInfo[];
+  error: string | null;
+}
+
+export interface ReleaseDiscoveryReport {
+  detectedAuthor: string;
+  detectedEmail: string;
+  repos: ReleaseRepoDiscovery[];
+}
+
+export interface ReleasePreflightInput {
+  repoPath: string;
+  sourceBranch: string;
+  targetBranch: string;
+  label?: string | null;
+}
+
+export interface ReleasePreflightItemResult {
+  repoPath: string;
+  repoName: string;
+  sourceBranch: string;
+  targetBranch: string;
+  label: string | null;
+  status: "ready" | "warn" | "blocked" | string;
+  ruleAllowed: boolean;
+  ruleReason: string | null;
+  hasConflicts: boolean;
+  conflictFiles: string[];
+  commitsToMerge: number;
+  behindTarget: number;
+  unpushed: number;
+  dirtyFiles: number;
+  activeOperation: string | null;
+  missingHotfixCount: number;
+  missingHotfixBranches: string[];
+  changedFiles: string[];
+  messages: string[];
+  rawError: string | null;
+}
+
+export interface ReleasePreflightReport {
+  items: ReleasePreflightItemResult[];
+  readyCount: number;
+  warnCount: number;
+  blockedCount: number;
+  checkedAt: number;
+}
+
 export interface StagedRiskItem {
   path: string;
   kind: "large_file" | "sensitive_file" | "debug_code" | "secret_leak" | string;

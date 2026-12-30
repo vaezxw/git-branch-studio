@@ -76,7 +76,10 @@ export function WorkspaceSyncModal({
       setRules(loadIssueLinkRules());
       setBgFetch(loadBackgroundFetchEnabled());
       setImportText("");
-      pushToast("success", "已导入工作区配置（仓库分组、工作流宏、Issue 规则已生效）");
+      pushToast(
+        "success",
+        "已导入工作区配置（仓库分组、发布单、作者别名、工作流宏、Issue 规则已生效）"
+      );
     } catch (err) {
       pushToast("error", `导入配置 JSON 解析失败: ${String(err)}`);
     }

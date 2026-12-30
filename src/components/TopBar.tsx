@@ -23,10 +23,9 @@ import {
   Wrench,
   Zap,
 } from "lucide-react";
-import { useState } from "react";
 import { useRepoStore, type WorkspaceTab } from "../stores/useRepoStore";
 import { useContextMenuStore } from "./ContextMenu";
-import { HelpModal } from "./HelpModal";
+import { useHelpModalStore } from "./HelpModal";
 
 const TABS: { id: WorkspaceTab; label: string; icon: typeof Layers }[] = [
   { id: "tree", label: "树形列表", icon: ListTree },
@@ -36,7 +35,7 @@ const TABS: { id: WorkspaceTab; label: string; icon: typeof Layers }[] = [
 ];
 
 export function TopBar() {
-  const [helpOpen, setHelpOpen] = useState(false);
+  const openGuide = useHelpModalStore((s) => s.openGuide);
   const {
     snapshot,
     isDemoMode,
@@ -373,14 +372,13 @@ export function TopBar() {
         </button>
 
         <button
-          onClick={() => setHelpOpen(true)}
+          onClick={() => openGuide()}
           className="p-1.5 rounded-lg bg-[#161D2B] hover:bg-[#1E2738] border border-[#263147] text-slate-300 transition-colors cursor-pointer"
-          title="使用指南"
+          title="操作手册与快速上手指南"
         >
           <HelpCircle className="w-3.5 h-3.5 text-cyan-400" />
         </button>
       </div>
-      <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
     </header>
   );
 }

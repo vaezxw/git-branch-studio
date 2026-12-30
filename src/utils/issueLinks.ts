@@ -142,6 +142,8 @@ export interface WorkspaceExportBundle {
   issueRules: IssueLinkRule[];
   backgroundFetchEnabled: boolean;
   macrosJson: string | null;
+  releasePlansJson?: string | null;
+  authorAliasesJson?: string | null;
 }
 
 export function buildWorkspaceExportBundle(): WorkspaceExportBundle {
@@ -154,13 +156,15 @@ export function buildWorkspaceExportBundle(): WorkspaceExportBundle {
     }
   };
   return {
-    version: "1.0",
+    version: "1.1",
     exportedAt: new Date().toISOString(),
     managedRepoPaths: readJson("git-branch-studio:managed-repos", []) as string[],
     repoGroups: readJson("git-branch-studio:repo-groups", []) as unknown[],
     issueRules: loadIssueLinkRules(),
     backgroundFetchEnabled: loadBackgroundFetchEnabled(),
     macrosJson: safeStorage.getItem("git-branch-studio:workflow-macros"),
+    releasePlansJson: safeStorage.getItem("gbs.release_master.plans.v1"),
+    authorAliasesJson: safeStorage.getItem("gbs.commit_stats.author_aliases.v1"),
   };
 }
 
@@ -185,5 +189,14 @@ export function applyWorkspaceImportBundle(bundle: Partial<WorkspaceExportBundle
   }
   if (typeof bundle.macrosJson === "string") {
     safeStorage.setItem("git-branch-studio:workflow-macros", bundle.macrosJson);
+  }
+  if (typeof bundle.releasePlansJson === "string") {
+    safeStorage.setItem("gbs.release_master.plans.v1", bundle.releasePlansJson);
+  }
+  if (typeof bundle.authorAliasesJson === "string") {
+    safeStorage.setItem(
+      "gbs.commit_stats.author_aliases.v1",
+      bundle.authorAliasesJson
+    );
   }
 }

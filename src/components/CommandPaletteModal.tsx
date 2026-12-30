@@ -1,6 +1,8 @@
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
+  BarChart3,
+  BookOpen,
   Bug,
   CloudDownload,
   Command,
@@ -8,6 +10,7 @@ import {
   FolderGit2,
   GitBranch,
   GitMerge,
+  HardDrive,
   History,
   LayoutGrid,
   Plus,
@@ -20,7 +23,10 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useGlobalToolsStore } from "../stores/useGlobalToolsStore";
 import { useRepoStore } from "../stores/useRepoStore";
+import { useHelpModalStore } from "./HelpModal";
+import { useStorageInfoModalStore } from "./StorageInfoModal";
 
 interface CommandItem {
   id: string;
@@ -63,6 +69,9 @@ export function CommandPaletteModal({
     openWorkspaceSyncModal,
     setActiveTab,
   } = useRepoStore();
+  const { openReleaseMaster, openWorkReport } = useGlobalToolsStore();
+  const openGuide = useHelpModalStore((s) => s.openGuide);
+  const openStorageInfo = useStorageInfoModalStore((s) => s.openModal);
 
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
@@ -84,6 +93,22 @@ export function CommandPaletteModal({
         label: "前往多仓总览 (Overview)",
         icon: LayoutGrid,
         run: () => openOverview(),
+      },
+      {
+        id: "tool-release-master",
+        category: "跨仓工具",
+        label: "打开「发布大师」跨仓需求与发布管控台",
+        hint: `${managedRepoPaths.length} 仓`,
+        icon: Rocket,
+        run: () => openReleaseMaster(),
+      },
+      {
+        id: "tool-commit-stats",
+        category: "跨仓工具",
+        label: "打开「提交统计 / 代码热力图 / 日报」",
+        hint: `${managedRepoPaths.length} 仓`,
+        icon: BarChart3,
+        run: () => openWorkReport(),
       },
     ];
 
@@ -216,6 +241,20 @@ export function CommandPaletteModal({
         label: "工作区配置导出/导入 & Issue 链接规则",
         icon: Settings2,
         run: () => openWorkspaceSyncModal(),
+      },
+      {
+        id: "sys-storage",
+        category: "系统",
+        label: "查看 GBS 存储位置与数据分布",
+        icon: HardDrive,
+        run: () => openStorageInfo(),
+      },
+      {
+        id: "sys-guide",
+        category: "帮助",
+        label: "打开操作手册与快速上手指南",
+        icon: BookOpen,
+        run: () => openGuide(),
       }
     );
 
@@ -257,6 +296,10 @@ export function CommandPaletteModal({
     openPlatformModal,
     openWorkspaceSyncModal,
     openRepo,
+    openReleaseMaster,
+    openWorkReport,
+    openGuide,
+    openStorageInfo,
   ]);
 
   const filtered = useMemo(() => {

@@ -16,6 +16,7 @@ import {
   Loader2,
   Plus,
   RefreshCw,
+  Rocket,
   Search,
   Settings2,
   Trash2,
@@ -24,7 +25,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { ThemedSelect } from "../components/ThemedSelect";
-import { WorkReportModal } from "../components/WorkReportModal";
+import { useGlobalToolsStore } from "../stores/useGlobalToolsStore";
 import { useRepoStore } from "../stores/useRepoStore";
 
 function basename(path: string): string {
@@ -84,7 +85,8 @@ export function MultiRepoOverview() {
 
   const [batchDeleteModalOpen, setBatchDeleteModalOpen] = useState(false);
   const [batchDeleting, setBatchDeleting] = useState(false);
-  const [workReportModalOpen, setWorkReportModalOpen] = useState(false);
+  const openReleaseMaster = useGlobalToolsStore((s) => s.openReleaseMaster);
+  const openWorkReport = useGlobalToolsStore((s) => s.openWorkReport);
   const [batchCheckoutModalOpen, setBatchCheckoutModalOpen] = useState(false);
   const [batchCheckoutBranchName, setBatchCheckoutBranchName] = useState("main");
 
@@ -362,13 +364,39 @@ export function MultiRepoOverview() {
             <button
               type="button"
               disabled={displayedPaths.length === 0}
-              onClick={() => setWorkReportModalOpen(true)}
+              onClick={() =>
+                openReleaseMaster(
+                  selectedPaths.size > 0
+                    ? Array.from(selectedPaths)
+                    : displayedPaths
+                )
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#161D2B] hover:bg-[#1E2738] disabled:opacity-40 border border-amber-500/40 text-amber-200 cursor-pointer"
+              title="跨仓需求与发布管控台：发布单、同名/单号智能发现、游离雷达、冲突预检、合测/按序合并与回滚"
+            >
+              <Rocket className="w-3.5 h-3.5 text-amber-400" />
+              <span>
+                发布大师
+                {selectedPaths.size > 0 ? ` (${selectedPaths.size})` : ""}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={displayedPaths.length === 0}
+              onClick={() =>
+                openWorkReport(
+                  selectedPaths.size > 0
+                    ? Array.from(selectedPaths)
+                    : displayedPaths
+                )
+              }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#161D2B] hover:bg-[#1E2738] disabled:opacity-40 border border-[#263147] text-emerald-200 cursor-pointer"
-              title="按日期与作者汇总多个仓库的提交记录，一键生成工作日报/周报"
+              title="跨仓提交统计、代码热力图、团队矩阵与 CSV/Markdown 报表导出"
             >
               <FileText className="w-3.5 h-3.5 text-emerald-400" />
               <span>
-                提交汇总 / 日报
+                提交统计 / 日报
                 {selectedPaths.size > 0 ? ` (${selectedPaths.size})` : ""}
               </span>
             </button>
@@ -1058,14 +1086,6 @@ export function MultiRepoOverview() {
           </div>
         </div>
       )}
-
-      <WorkReportModal
-        open={workReportModalOpen}
-        repoPaths={
-          selectedPaths.size > 0 ? Array.from(selectedPaths) : displayedPaths
-        }
-        onClose={() => setWorkReportModalOpen(false)}
-      />
 
       {batchCheckoutModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">

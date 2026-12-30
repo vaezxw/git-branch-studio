@@ -45,6 +45,67 @@ select option {
   scrollbar-width: none;
 }
 
+/* ================================================================
+ * 跨仓提交热力图：纯同色系 3 套色盘（经典绿 / 科技蓝 / 火焰暖红）
+ * ================================================================ */
+
+.gbs-hm-lv0 {
+  background-color: #161d2b;
+  border-color: #202a3d;
+}
+
+/* 经典绿（暗色：GitHub 标准色阶） */
+[data-hm-palette="green"] .gbs-hm-lv1 { background-color: #0e4429; border-color: #145334; }
+[data-hm-palette="green"] .gbs-hm-lv2 { background-color: #006d32; border-color: #0a8240; }
+[data-hm-palette="green"] .gbs-hm-lv3 { background-color: #26a641; border-color: #2eb84c; }
+[data-hm-palette="green"] .gbs-hm-lv4 { background-color: #39d353; border-color: #56e06e; }
+
+/* 科技蓝（暗色） */
+[data-hm-palette="blue"] .gbs-hm-lv1 { background-color: #172554; border-color: #1e3a8a; }
+[data-hm-palette="blue"] .gbs-hm-lv2 { background-color: #1d4ed8; border-color: #2563eb; }
+[data-hm-palette="blue"] .gbs-hm-lv3 { background-color: #3b82f6; border-color: #60a5fa; }
+[data-hm-palette="blue"] .gbs-hm-lv4 { background-color: #60a5fa; border-color: #93c5fd; }
+
+/* 火焰暖红（暗色：琥珀黄 → 橙 → 暖红） */
+[data-hm-palette="flame"] .gbs-hm-lv1 { background-color: #451a03; border-color: #78350f; }
+[data-hm-palette="flame"] .gbs-hm-lv2 { background-color: #9a3412; border-color: #c2410c; }
+[data-hm-palette="flame"] .gbs-hm-lv3 { background-color: #ea580c; border-color: #f97316; }
+[data-hm-palette="flame"] .gbs-hm-lv4 { background-color: #ef4444; border-color: #f87171; }
+
+/* 浅色 & 液态玻璃主题：清爽 GitHub 风格同色系递增 */
+:root[data-theme="light"] .gbs-hm-lv0,
+:root[data-theme="liquid-glass"] .gbs-hm-lv0 {
+  background-color: #e9eef5;
+  border-color: #dce4ef;
+}
+
+:root[data-theme="light"] [data-hm-palette="green"] .gbs-hm-lv1,
+:root[data-theme="liquid-glass"] [data-hm-palette="green"] .gbs-hm-lv1 { background-color: #9be9a8; border-color: #86db95; }
+:root[data-theme="light"] [data-hm-palette="green"] .gbs-hm-lv2,
+:root[data-theme="liquid-glass"] [data-hm-palette="green"] .gbs-hm-lv2 { background-color: #40c463; border-color: #33b155; }
+:root[data-theme="light"] [data-hm-palette="green"] .gbs-hm-lv3,
+:root[data-theme="liquid-glass"] [data-hm-palette="green"] .gbs-hm-lv3 { background-color: #30a14e; border-color: #278d42; }
+:root[data-theme="light"] [data-hm-palette="green"] .gbs-hm-lv4,
+:root[data-theme="liquid-glass"] [data-hm-palette="green"] .gbs-hm-lv4 { background-color: #216e39; border-color: #19592d; }
+
+:root[data-theme="light"] [data-hm-palette="blue"] .gbs-hm-lv1,
+:root[data-theme="liquid-glass"] [data-hm-palette="blue"] .gbs-hm-lv1 { background-color: #bfdbfe; border-color: #a5c9fc; }
+:root[data-theme="light"] [data-hm-palette="blue"] .gbs-hm-lv2,
+:root[data-theme="liquid-glass"] [data-hm-palette="blue"] .gbs-hm-lv2 { background-color: #60a5fa; border-color: #4693f6; }
+:root[data-theme="light"] [data-hm-palette="blue"] .gbs-hm-lv3,
+:root[data-theme="liquid-glass"] [data-hm-palette="blue"] .gbs-hm-lv3 { background-color: #2563eb; border-color: #1d4ed8; }
+:root[data-theme="light"] [data-hm-palette="blue"] .gbs-hm-lv4,
+:root[data-theme="liquid-glass"] [data-hm-palette="blue"] .gbs-hm-lv4 { background-color: #1e3a8a; border-color: #172554; }
+
+:root[data-theme="light"] [data-hm-palette="flame"] .gbs-hm-lv1,
+:root[data-theme="liquid-glass"] [data-hm-palette="flame"] .gbs-hm-lv1 { background-color: #fde68a; border-color: #fbd34d; }
+:root[data-theme="light"] [data-hm-palette="flame"] .gbs-hm-lv2,
+:root[data-theme="liquid-glass"] [data-hm-palette="flame"] .gbs-hm-lv2 { background-color: #fdba74; border-color: #fb923c; }
+:root[data-theme="light"] [data-hm-palette="flame"] .gbs-hm-lv3,
+:root[data-theme="liquid-glass"] [data-hm-palette="flame"] .gbs-hm-lv3 { background-color: #f97316; border-color: #ea580c; }
+:root[data-theme="light"] [data-hm-palette="flame"] .gbs-hm-lv4,
+:root[data-theme="liquid-glass"] [data-hm-palette="flame"] .gbs-hm-lv4 { background-color: #dc2626; border-color: #b91c1c; }
+
 ::selection {
   background: rgba(var(--accent-rgb), 0.28);
   color: inherit;
@@ -232,6 +293,7 @@ button:not(:disabled):active {
 :root[data-theme="light"] .divide-\[\#141A24\] > :not(:last-child),
 :root[data-theme="light"] .divide-\[\#151B26\] > :not(:last-child),
 :root[data-theme="light"] .divide-\[\#161C28\] > :not(:last-child),
+:root[data-theme="light"] .divide-\[\#161D2B\] > :not(:last-child),
 :root[data-theme="light"] .divide-\[\#1A2130\] > :not(:last-child) {
   border-color: #e2e8f0;
 }
@@ -239,6 +301,7 @@ button:not(:disabled):active {
 :root[data-theme="liquid-glass"] .divide-\[\#141A24\] > :not(:last-child),
 :root[data-theme="liquid-glass"] .divide-\[\#151B26\] > :not(:last-child),
 :root[data-theme="liquid-glass"] .divide-\[\#161C28\] > :not(:last-child),
+:root[data-theme="liquid-glass"] .divide-\[\#161D2B\] > :not(:last-child),
 :root[data-theme="liquid-glass"] .divide-\[\#1A2130\] > :not(:last-child) {
   border-color: rgba(15, 23, 42, 0.075);
 }
@@ -323,7 +386,9 @@ button:not(:disabled):active {
   background-color: #e9eff8;
 }
 
+:root[data-theme="light"] .hover\:bg-\[\#121721\]\/50:hover,
 :root[data-theme="light"] .hover\:bg-\[\#121721\]\/60:hover,
+:root[data-theme="light"] .hover\:bg-\[\#121721\]\/70:hover,
 :root[data-theme="light"] .hover\:bg-\[\#131924\]\/60:hover {
   background-color: color-mix(in srgb, var(--accent-hex) 6%, rgba(233, 239, 248, 0.68));
 }
@@ -516,7 +581,9 @@ button:not(:disabled):active {
   background: color-mix(in srgb, var(--accent-hex) 8%, rgba(255, 255, 255, 0.74));
 }
 
+:root[data-theme="liquid-glass"] .hover\:bg-\[\#121721\]\/50:hover,
 :root[data-theme="liquid-glass"] .hover\:bg-\[\#121721\]\/60:hover,
+:root[data-theme="liquid-glass"] .hover\:bg-\[\#121721\]\/70:hover,
 :root[data-theme="liquid-glass"] .hover\:bg-\[\#131924\]\/60:hover {
   background: color-mix(in srgb, var(--accent-hex) 6%, rgba(255, 255, 255, 0.48));
 }

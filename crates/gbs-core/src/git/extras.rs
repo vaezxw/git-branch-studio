@@ -1394,6 +1394,477 @@ pub async fn collect_multi_repo_commits(
     })
 }
 
+/* ================= 跨仓提交统计、代码热力图与报表分析 ================= */
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoStatsCommit {
+    pub hash: String,
+    pub short_hash: String,
+    pub subject: String,
+    pub author: String,
+    pub email: String,
+    pub timestamp: i64,
+    pub is_merge: bool,
+    pub commit_type: String,
+    pub additions: u64,
+    pub deletions: u64,
+    pub files_changed: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoStatsGroup {
+    pub repo_path: String,
+    pub repo_name: String,
+    pub current_branch: String,
+    pub commits: Vec<RepoStatsCommit>,
+    pub truncated: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MultiRepoStatsReport {
+    pub detected_author: String,
+    pub detected_email: String,
+    pub numstat_included: bool,
+    pub groups: Vec<RepoStatsGroup>,
+    pub total_commits: usize,
+}
+
+async fn detect_git_user_config_key(sample_repo: Option<&Path>, key: &str) -> String {
+    if let Some(repo) = sample_repo {
+        if let Ok(out) = GitExecutor::run_raw_with_timeout(
+            repo,
+            &["config", "--get", key],
+            Duration::from_secs(2),
+        )
+        .await
+        {
+            let val = out.stdout.trim();
+            if out.exit_code == 0 && !val.is_empty() {
+                return val.to_string();
+            }
+        }
+    }
+    let cwd = std::env::temp_dir();
+    if let Ok(out) = GitExecutor::run_raw_with_timeout(
+        &cwd,
+        &["config", "--global", "--get", key],
+        Duration::from_secs(2),
+    )
+    .await
+    {
+        let val = out.stdout.trim();
+        if out.exit_code == 0 && !val.is_empty() {
+            return val.to_string();
+        }
+    }
+    String::new()
+}
+
+fn classify_commit_type(subject: &str) -> String {
+    let trimmed = subject.trim().to_ascii_lowercase();
+    let prefixes: &[(&str, &str)] = &[
+        ("feat", "feat"),
+        ("fix", "fix"),
+        ("refactor", "refactor"),
+        ("perf", "perf"),
+        ("docs", "docs"),
+        ("style", "style"),
+        ("test", "test"),
+        ("chore", "chore"),
+        ("build", "build"),
+        ("ci", "ci"),
+        ("revert", "revert"),
+    ];
+    for (prefix, label) in prefixes {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            if rest.starts_with(':')
+                || rest.starts_with('(')
+                || rest.starts_with('!')
+            {
+                return (*label).to_string();
+            }
+        }
+    }
+    if trimmed.starts_with("merge ") {
+        return "merge".to_string();
+    }
+    "other".to_string()
+}
+
+fn normalize_numstat_path(raw_path: &str) -> String {
+    let trimmed = raw_path.trim().replace('\\', "/");
+    if let (Some(start), Some(end)) = (trimmed.find('{'), trimmed.find('}')) {
+        if start < end {
+            let inner = &trimmed[start + 1..end];
+            if let Some((_, new_part)) = inner.split_once(" => ") {
+                let mut rebuilt = String::new();
+                rebuilt.push_str(&trimmed[..start]);
+                rebuilt.push_str(new_part);
+                rebuilt.push_str(&trimmed[end + 1..]);
+                return rebuilt.replace("//", "/");
+            }
+        }
+    }
+    if let Some((_, new_part)) = trimmed.split_once(" => ") {
+        return new_part.trim().to_string();
+    }
+    trimmed
+}
+
+fn is_noise_file(raw_path: &str) -> bool {
+    let normalized = normalize_numstat_path(raw_path).to_ascii_lowercase();
+    let file_name = normalized
+        .rsplit('/')
+        .next()
+        .unwrap_or(normalized.as_str());
+
+    const NOISE_FILENAMES: &[&str] = &[
+        "package-lock.json",
+        "pnpm-lock.yaml",
+        "yarn.lock",
+        "bun.lockb",
+        "bun.lock",
+        "cargo.lock",
+        "composer.lock",
+        "go.sum",
+        "poetry.lock",
+        "pipfile.lock",
+        "gemfile.lock",
+        "podfile.lock",
+        "pubspec.lock",
+        ".ds_store",
+    ];
+    if NOISE_FILENAMES.contains(&file_name) {
+        return true;
+    }
+
+    const NOISE_SUFFIXES: &[&str] = &[
+        ".min.js",
+        ".min.css",
+        ".map",
+        ".snap",
+        ".pb.go",
+        ".g.dart",
+        ".generated.ts",
+        ".generated.js",
+    ];
+    if NOISE_SUFFIXES.iter().any(|suf| file_name.ends_with(suf)) {
+        return true;
+    }
+
+    const NOISE_DIRS: &[&str] = &[
+        "dist/",
+        "build/",
+        "target/",
+        "node_modules/",
+        ".next/",
+        "coverage/",
+        "vendor/",
+    ];
+    if NOISE_DIRS
+        .iter()
+        .any(|dir| normalized.starts_with(dir) || normalized.contains(&format!("/{}", dir)))
+    {
+        return true;
+    }
+
+    false
+}
+
+fn parse_stats_log(
+    stdout: &str,
+    since_ts: i64,
+    until_ts: i64,
+    exclude_noise_files: bool,
+) -> Vec<RepoStatsCommit> {
+    let mut commits = Vec::new();
+    let mut seen_hashes = HashSet::new();
+
+    for record in stdout.split('\x1e') {
+        let trimmed_record = record.trim_start_matches(['\r', '\n']);
+        if trimmed_record.is_empty() {
+            continue;
+        }
+        let mut lines = trimmed_record.lines();
+        let Some(header) = lines.next() else {
+            continue;
+        };
+        let cols: Vec<&str> = header.split('\t').collect();
+        if cols.len() < 6 {
+            continue;
+        }
+        let hash = cols[0].trim();
+        if hash.is_empty() || !seen_hashes.insert(hash.to_string()) {
+            continue;
+        }
+        let timestamp = cols[5].trim().parse::<i64>().unwrap_or(0);
+        if timestamp < since_ts || timestamp > until_ts {
+            continue;
+        }
+        let short_hash = cols[1].trim().to_string();
+        let subject = cols[2].trim().to_string();
+        let author = cols[3].trim().to_string();
+        let email = cols[4].trim().to_string();
+        let parents = cols.get(6).copied().unwrap_or("");
+        let is_merge = parents.split_whitespace().count() > 1;
+        let commit_type = classify_commit_type(&subject);
+
+        let mut additions: u64 = 0;
+        let mut deletions: u64 = 0;
+        let mut files_changed: u64 = 0;
+
+        for stat_line in lines {
+            let line = stat_line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let parts: Vec<&str> = line.splitn(3, '\t').collect();
+            if parts.len() < 3 {
+                continue;
+            }
+            if exclude_noise_files && is_noise_file(parts[2]) {
+                continue;
+            }
+            files_changed = files_changed.saturating_add(1);
+            if let Ok(a) = parts[0].trim().parse::<u64>() {
+                additions = additions.saturating_add(a);
+            }
+            if let Ok(d) = parts[1].trim().parse::<u64>() {
+                deletions = deletions.saturating_add(d);
+            }
+        }
+
+        commits.push(RepoStatsCommit {
+            hash: hash.to_string(),
+            short_hash,
+            subject,
+            author,
+            email,
+            timestamp,
+            is_merge,
+            commit_type,
+            additions,
+            deletions,
+            files_changed,
+        });
+    }
+
+    commits
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn collect_single_repo_stats(
+    raw_path: String,
+    since_ts: i64,
+    until_ts: i64,
+    exclude_merges: bool,
+    all_branches: bool,
+    include_numstat: bool,
+    exclude_noise_files: bool,
+    max_commits: usize,
+) -> RepoStatsGroup {
+    let repo_path = Path::new(&raw_path);
+    let repo_name = repo_path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| raw_path.clone());
+
+    if !repo_path.exists() || !repo_path.join(".git").exists() {
+        return RepoStatsGroup {
+            repo_path: raw_path,
+            repo_name,
+            current_branch: String::new(),
+            commits: Vec::new(),
+            truncated: false,
+            error: Some("目录不存在或非 Git 仓库".to_string()),
+        };
+    }
+
+    let branch_fut = GitExecutor::run_raw_with_timeout(
+        repo_path,
+        &["symbolic-ref", "--short", "-q", "HEAD"],
+        Duration::from_secs(2),
+    );
+
+    // 前后各放宽 1 天避免 committer date / author date 轻微差异导致漏抓，解析后按 timestamp 精准裁剪
+    let since_arg = format!("--since=@{}", since_ts.saturating_sub(86400).max(0));
+    let until_arg = format!("--until=@{}", until_ts.saturating_add(86400).max(0));
+    let limit_plus_one = max_commits.saturating_add(1);
+    let mut args: Vec<String> = vec![
+        "log".to_string(),
+        "--date-order".to_string(),
+        since_arg,
+        until_arg,
+        format!("-n{}", limit_plus_one),
+        "--format=%x1e%H%x09%h%x09%s%x09%an%x09%ae%x09%at%x09%P".to_string(),
+    ];
+    if include_numstat {
+        args.push("--numstat".to_string());
+    }
+    if exclude_merges {
+        args.push("--no-merges".to_string());
+    }
+    if all_branches {
+        args.push("--branches".to_string());
+    } else {
+        args.push("HEAD".to_string());
+    }
+
+    let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    let timeout = if include_numstat {
+        Duration::from_secs(20)
+    } else {
+        Duration::from_secs(10)
+    };
+    let (branch_res, log_res) = tokio::join!(
+        branch_fut,
+        GitExecutor::run_raw_with_timeout(repo_path, &arg_refs, timeout)
+    );
+
+    let current_branch = branch_res
+        .ok()
+        .filter(|o| o.exit_code == 0)
+        .map(|o| o.stdout.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "HEAD".to_string());
+
+    match log_res {
+        Ok(out) if out.exit_code == 0 => {
+            let raw_count = out.stdout.split('\x1e').filter(|r| !r.trim().is_empty()).count();
+            let truncated = raw_count >= limit_plus_one;
+            let mut commits = parse_stats_log(
+                &out.stdout,
+                since_ts,
+                until_ts,
+                include_numstat && exclude_noise_files,
+            );
+            if commits.len() > max_commits {
+                commits.truncate(max_commits);
+            }
+            RepoStatsGroup {
+                repo_path: raw_path,
+                repo_name,
+                current_branch,
+                commits,
+                truncated,
+                error: None,
+            }
+        }
+        Ok(out) => {
+            let err_lower = out.stderr.to_lowercase();
+            if err_lower.contains("does not have any commits")
+                || err_lower.contains("bad default revision")
+                || err_lower.contains("unknown revision")
+            {
+                return RepoStatsGroup {
+                    repo_path: raw_path,
+                    repo_name,
+                    current_branch,
+                    commits: Vec::new(),
+                    truncated: false,
+                    error: None,
+                };
+            }
+            RepoStatsGroup {
+                repo_path: raw_path,
+                repo_name,
+                current_branch,
+                commits: Vec::new(),
+                truncated: false,
+                error: Some(out.stderr.trim().to_string()),
+            }
+        }
+        Err(e) => RepoStatsGroup {
+            repo_path: raw_path,
+            repo_name,
+            current_branch,
+            commits: Vec::new(),
+            truncated: false,
+            error: Some(e.to_string()),
+        },
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn collect_multi_repo_stats(
+    repo_paths: Vec<String>,
+    since_ts: i64,
+    until_ts: i64,
+    exclude_merges: bool,
+    all_branches: bool,
+    include_numstat: bool,
+    exclude_noise_files: bool,
+    max_commits_per_repo: Option<usize>,
+) -> Result<MultiRepoStatsReport, String> {
+    let mut unique_paths = Vec::with_capacity(repo_paths.len());
+    let mut seen = HashSet::new();
+    for p in repo_paths {
+        let key = p.trim().to_string();
+        if key.is_empty() || key.starts_with("demo://") {
+            continue;
+        }
+        if seen.insert(key.to_ascii_lowercase()) {
+            unique_paths.push(key);
+        }
+    }
+
+    let first_existing = unique_paths
+        .iter()
+        .map(PathBuf::from)
+        .find(|p| p.exists() && p.join(".git").exists());
+    let (detected_author, detected_email) = tokio::join!(
+        detect_git_user_config_key(first_existing.as_deref(), "user.name"),
+        detect_git_user_config_key(first_existing.as_deref(), "user.email")
+    );
+
+    let max_commits = max_commits_per_repo.unwrap_or(5000).clamp(100, 20000);
+    let sem = Arc::new(Semaphore::new(4));
+    let mut handles = Vec::with_capacity(unique_paths.len());
+
+    for (idx, path) in unique_paths.into_iter().enumerate() {
+        let sem_clone = Arc::clone(&sem);
+        handles.push(tokio::spawn(async move {
+            let _permit = sem_clone.acquire().await.ok();
+            let group = collect_single_repo_stats(
+                path,
+                since_ts,
+                until_ts,
+                exclude_merges,
+                all_branches,
+                include_numstat,
+                exclude_noise_files,
+                max_commits,
+            )
+            .await;
+            (idx, group)
+        }));
+    }
+
+    let mut indexed = Vec::with_capacity(handles.len());
+    for h in handles {
+        if let Ok(pair) = h.await {
+            indexed.push(pair);
+        }
+    }
+    indexed.sort_by_key(|(idx, _)| *idx);
+
+    let groups: Vec<RepoStatsGroup> = indexed.into_iter().map(|(_, g)| g).collect();
+    let total_commits = groups.iter().map(|g| g.commits.len()).sum();
+
+    Ok(MultiRepoStatsReport {
+        detected_author,
+        detected_email,
+        numstat_included: include_numstat,
+        groups,
+        total_commits,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1636,5 +2107,64 @@ mod tests {
             .commits
             .iter()
             .any(|c| c.subject == "feat: add module a"));
+    }
+
+    #[tokio::test]
+    async fn test_collect_multi_repo_stats_and_noise_filter() {
+        let tmp = TempRepo::new();
+        std::fs::write(tmp.repo.join("src_main.ts"), "line1\nline2\nline3\n").unwrap();
+        std::fs::write(tmp.repo.join("package-lock.json"), "a\nb\nc\nd\ne\n").unwrap();
+        TempRepo::git(&tmp.repo, &["add", "-A"]);
+        TempRepo::git(&tmp.repo, &["commit", "-m", "feat(core): add main file"]);
+
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+
+        let filtered = collect_multi_repo_stats(
+            vec![tmp.path_str()],
+            now - 3600,
+            now + 60,
+            true,
+            true,
+            true,
+            true,
+            Some(500),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(filtered.detected_author, "GBS Test");
+        assert_eq!(filtered.detected_email, "gbs@example.com");
+        assert!(filtered.numstat_included);
+        let feat_commit = filtered.groups[0]
+            .commits
+            .iter()
+            .find(|c| c.subject == "feat(core): add main file")
+            .unwrap();
+        assert_eq!(feat_commit.commit_type, "feat");
+        assert_eq!(feat_commit.additions, 3);
+        assert_eq!(feat_commit.files_changed, 1);
+
+        let unfiltered = collect_multi_repo_stats(
+            vec![tmp.path_str()],
+            now - 3600,
+            now + 60,
+            true,
+            true,
+            true,
+            false,
+            Some(500),
+        )
+        .await
+        .unwrap();
+        let raw_commit = unfiltered.groups[0]
+            .commits
+            .iter()
+            .find(|c| c.subject == "feat(core): add main file")
+            .unwrap();
+        assert_eq!(raw_commit.additions, 8);
+        assert_eq!(raw_commit.files_changed, 2);
     }
 }

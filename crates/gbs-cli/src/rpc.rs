@@ -3,6 +3,7 @@ use gbs_core::git::analyzer;
 use gbs_core::git::executor::{GitExecutor, GitOpResult, GitProgressEvent, ProgressSink, SharedProgressSink};
 use gbs_core::git::extras;
 use gbs_core::git::operations;
+use gbs_core::git::release::{self, ReleasePreflightInput};
 use gbs_core::git::workbench::{self, PullBranchOptions};
 use gbs_core::git::worktree::RepoLockRegistry;
 use gbs_core::platform::{self, CreateMrRequest, SaveAccountPayload};
@@ -831,6 +832,52 @@ pub async fn dispatch_rpc_method(ctx: &RpcContext, method: &str, params: Value) 
                 )
                 .await?,
             )
+        }
+        "collect_multi_repo_stats" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_paths: Vec<String>,
+                since_ts: i64,
+                until_ts: i64,
+                exclude_merges: bool,
+                all_branches: bool,
+                include_numstat: bool,
+                exclude_noise_files: bool,
+                max_commits_per_repo: Option<usize>,
+            }
+            let p: P = parse_params(params)?;
+            to_json(
+                extras::collect_multi_repo_stats(
+                    p.repo_paths,
+                    p.since_ts,
+                    p.until_ts,
+                    p.exclude_merges,
+                    p.all_branches,
+                    p.include_numstat,
+                    p.exclude_noise_files,
+                    p.max_commits_per_repo,
+                )
+                .await?,
+            )
+        }
+        "scan_release_branches" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                repo_paths: Vec<String>,
+            }
+            let p: P = parse_params(params)?;
+            to_json(release::scan_release_branches(p.repo_paths).await?)
+        }
+        "preflight_release_plan" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct P {
+                items: Vec<ReleasePreflightInput>,
+            }
+            let p: P = parse_params(params)?;
+            to_json(release::preflight_release_plan(p.items).await?)
         }
         "apply_hunk_patch" => {
             #[derive(Deserialize)]

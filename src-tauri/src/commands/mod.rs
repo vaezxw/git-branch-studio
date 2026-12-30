@@ -8,11 +8,15 @@ use gbs_core::git::analyzer::{
 };
 use gbs_core::git::executor::{GitExecutor, GitOpResult, GitProgressEvent, ProgressSink, SharedProgressSink};
 use gbs_core::git::extras::{
-    self, BatchBranchCleanResult, MultiRepoCommitReport, StaleBranchItem, StashItem, TagItem,
+    self, BatchBranchCleanResult, MultiRepoCommitReport, MultiRepoStatsReport, StaleBranchItem,
+    StashItem, TagItem,
 };
 use gbs_core::git::operations::{
     self, BackupSnapshot, BatchHotfixSyncResult, BatchRepoOpItem, MergeExecuteResult,
     RebuildTestResult,
+};
+use gbs_core::git::release::{
+    self, ReleaseDiscoveryReport, ReleasePreflightInput, ReleasePreflightReport,
 };
 use gbs_core::git::workbench::{
     self, CommitCompareResult, CommitDetail, CommitGraphResponse, FileDiffView, FileHistoryItem,
@@ -1049,6 +1053,45 @@ pub async fn collect_multi_repo_commits(
         all_branches,
     )
     .await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn collect_multi_repo_stats(
+    repo_paths: Vec<String>,
+    since_ts: i64,
+    until_ts: i64,
+    exclude_merges: bool,
+    all_branches: bool,
+    include_numstat: bool,
+    exclude_noise_files: bool,
+    max_commits_per_repo: Option<usize>,
+) -> Result<MultiRepoStatsReport, String> {
+    extras::collect_multi_repo_stats(
+        repo_paths,
+        since_ts,
+        until_ts,
+        exclude_merges,
+        all_branches,
+        include_numstat,
+        exclude_noise_files,
+        max_commits_per_repo,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn scan_release_branches(
+    repo_paths: Vec<String>,
+) -> Result<ReleaseDiscoveryReport, String> {
+    release::scan_release_branches(repo_paths).await
+}
+
+#[tauri::command]
+pub async fn preflight_release_plan(
+    items: Vec<ReleasePreflightInput>,
+) -> Result<ReleasePreflightReport, String> {
+    release::preflight_release_plan(items).await
 }
 
 #[tauri::command]

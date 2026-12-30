@@ -7,6 +7,7 @@ import {
   Github,
   HeartHandshake,
   Mail,
+  MessageCircle,
   Share2,
   Sparkles,
   User,
@@ -43,7 +44,9 @@ export function AboutModal() {
   const checkForUpdates = useUpdateStore((s) => s.checkForUpdates);
   const pushToast = useRepoStore((s) => s.pushToast);
 
-  const [copiedType, setCopiedType] = useState<"link" | "text" | null>(null);
+  const [copiedType, setCopiedType] = useState<
+    "link" | "text" | "email" | "wechat" | null
+  >(null);
 
   if (!open) return null;
 
@@ -57,7 +60,7 @@ export function AboutModal() {
 
   const copyContent = async (
     value: string,
-    type: "link" | "text",
+    type: "link" | "text" | "email" | "wechat",
     toastMsg: string
   ) => {
     try {
@@ -130,7 +133,7 @@ export function AboutModal() {
           </div>
 
           {/* 作者与联系方式 */}
-          <div className="gbs-glass-inset rounded-xl border border-[#1E2636] bg-[#121721]/60 p-3.5 space-y-2.5">
+          <div className="gbs-glass-inset rounded-xl border border-[#1E2636] bg-[#121721] p-3.5 space-y-2.5">
             <div className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
               <User className="w-3.5 h-3.5 text-cyan-400" />
               <span>作者与联系渠道</span>
@@ -179,10 +182,60 @@ export function AboutModal() {
                 title="查看作者 GitHub 主页与联系信息"
               >
                 <span className="flex items-center gap-1.5 text-slate-300 truncate">
-                  <Mail className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                  <span className="truncate">联系作者 (@vaezxw)</span>
+                  <User className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                  <span className="truncate">GitHub 主页 (@vaezxw)</span>
                 </span>
                 <ExternalLink className="w-3 h-3 text-slate-500 shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  void copyContent(
+                    "2148983461@qq.com",
+                    "email",
+                    "已复制邮箱地址：2148983461@qq.com"
+                  )
+                }
+                className="gbs-glass-inset rounded-lg border border-[#1E2636] bg-[#0B0E14] hover:border-cyan-500/40 px-3 py-2 flex items-center justify-between gap-2 text-left cursor-pointer"
+                title="点击复制邮箱地址"
+              >
+                <span className="flex items-center gap-1.5 text-slate-300 min-w-0 truncate">
+                  <Mail className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                  <span className="font-mono-code text-[10.5px] truncate">
+                    2148983461@qq.com
+                  </span>
+                </span>
+                {copiedType === "email" ? (
+                  <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                ) : (
+                  <Copy className="w-3 h-3 text-slate-500 shrink-0" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  void copyContent(
+                    "One_Plus_Vae",
+                    "wechat",
+                    "已复制微信号：One_Plus_Vae"
+                  )
+                }
+                className="gbs-glass-inset rounded-lg border border-[#1E2636] bg-[#0B0E14] hover:border-emerald-500/40 px-3 py-2 flex items-center justify-between gap-2 text-left cursor-pointer"
+                title="点击复制微信号"
+              >
+                <span className="flex items-center gap-1.5 text-slate-300 min-w-0 truncate">
+                  <MessageCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span className="font-mono-code text-[10.5px] truncate">
+                    One_Plus_Vae
+                  </span>
+                </span>
+                {copiedType === "wechat" ? (
+                  <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                ) : (
+                  <Copy className="w-3 h-3 text-slate-500 shrink-0" />
+                )}
               </button>
             </div>
           </div>
@@ -210,7 +263,7 @@ export function AboutModal() {
                     "已复制最新安装包下载地址到剪贴板"
                   )
                 }
-                className="gbs-glass-inset px-3 py-2 rounded-lg bg-[#0B0E14]/80 hover:bg-[#141B29] border border-cyan-500/35 text-slate-100 flex items-center justify-center gap-1.5 font-medium cursor-pointer"
+                className="gbs-glass-inset px-3 py-2 rounded-lg bg-[#0B0E14] hover:bg-[#141B29] border border-cyan-500/35 text-slate-100 flex items-center justify-center gap-1.5 font-medium cursor-pointer"
               >
                 {copiedType === "link" ? (
                   <>

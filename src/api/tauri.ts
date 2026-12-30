@@ -33,6 +33,10 @@ import type {
   MergePreviewResult,
   MergeRequestInfo,
   MultiRepoCommitReport,
+  MultiRepoStatsReport,
+  ReleaseDiscoveryReport,
+  ReleasePreflightInput,
+  ReleasePreflightReport,
   PlatformAccount,
   PullBranchOptions,
   PullBranchResult,
@@ -701,6 +705,44 @@ export async function collectMultiRepoCommits(
     untilTs,
     excludeMerges,
     allBranches,
+  });
+}
+
+export async function collectMultiRepoStats(
+  repoPaths: string[],
+  sinceTs: number,
+  untilTs: number,
+  excludeMerges: boolean,
+  allBranches: boolean,
+  includeNumstat: boolean,
+  excludeNoiseFiles: boolean,
+  maxCommitsPerRepo?: number
+): Promise<MultiRepoStatsReport> {
+  return invoke<MultiRepoStatsReport>("collect_multi_repo_stats", {
+    repoPaths,
+    sinceTs,
+    untilTs,
+    excludeMerges,
+    allBranches,
+    includeNumstat,
+    excludeNoiseFiles,
+    maxCommitsPerRepo: maxCommitsPerRepo ?? null,
+  });
+}
+
+export async function scanReleaseBranches(
+  repoPaths: string[]
+): Promise<ReleaseDiscoveryReport> {
+  return invoke<ReleaseDiscoveryReport>("scan_release_branches", {
+    repoPaths,
+  });
+}
+
+export async function preflightReleasePlan(
+  items: ReleasePreflightInput[]
+): Promise<ReleasePreflightReport> {
+  return invoke<ReleasePreflightReport>("preflight_release_plan", {
+    items,
   });
 }
 

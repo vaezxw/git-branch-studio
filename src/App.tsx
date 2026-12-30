@@ -36,6 +36,11 @@ import { ContextMenuHost } from "./components/ContextMenu";
 import { CommitDrawer } from "./components/CommitDrawer";
 import { CreateBranchModal } from "./components/CreateBranchModal";
 import { CreateTagModal } from "./components/CreateTagModal";
+import { HelpModal, useHelpModalStore } from "./components/HelpModal";
+import { ReleaseMasterModal } from "./components/ReleaseMasterModal";
+import { StorageInfoModal } from "./components/StorageInfoModal";
+import { WorkReportModal } from "./components/WorkReportModal";
+import { useGlobalToolsStore } from "./stores/useGlobalToolsStore";
 import {
   CheckoutStashPromptModal,
   CreateStashModal,
@@ -109,6 +114,20 @@ export function App() {
     workspaceSyncModalOpen,
     closeWorkspaceSyncModal,
   } = useRepoStore();
+
+  const {
+    open: helpModalOpen,
+    initialSectionId: helpSectionId,
+    closeGuide: closeHelpGuide,
+  } = useHelpModalStore();
+  const {
+    releaseMasterOpen,
+    releaseMasterRepoPaths,
+    closeReleaseMaster,
+    workReportOpen,
+    workReportRepoPaths,
+    closeWorkReport,
+  } = useGlobalToolsStore();
 
   // 全局快捷键 Ctrl+K / Cmd+K 唤起命令面板
   useEffect(() => {
@@ -587,6 +606,22 @@ export function App() {
       <PlatformSettingsModal />
       <UpdateModal />
       <AboutModal />
+      <HelpModal
+        open={helpModalOpen}
+        initialSectionId={helpSectionId}
+        onClose={closeHelpGuide}
+      />
+      <ReleaseMasterModal
+        open={releaseMasterOpen}
+        repoPaths={releaseMasterRepoPaths ?? managedRepoPaths}
+        onClose={closeReleaseMaster}
+      />
+      <WorkReportModal
+        open={workReportOpen}
+        repoPaths={workReportRepoPaths ?? managedRepoPaths}
+        onClose={closeWorkReport}
+      />
+      <StorageInfoModal />
       <UninstallModal />
       <GitOperationModal />
       <ContextMenuHost />
