@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/vaezxw/git-branch-studio/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.0-06b6d4?style=flat-square" alt="Release v1.0.0" /></a>
+  <a href="https://github.com/vaezxw/git-branch-studio/releases/latest"><img src="https://img.shields.io/badge/release-v1.0.1-06b6d4?style=flat-square" alt="Release v1.0.1" /></a>
   <img src="https://img.shields.io/badge/Tauri-v2-24C8DB?style=flat-square" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Rust-Tokio-orange?style=flat-square" alt="Rust" />
   <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square" alt="React 19" />

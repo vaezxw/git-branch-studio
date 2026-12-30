@@ -1,4 +1,5 @@
 import { safeStorage } from "../api/storage";
+import { saveTextFileWithDialog } from "../api/tauri";
 import type { MultiRepoStatsReport, RepoStatsCommit } from "../types/git";
 
 const ALIAS_STORAGE_KEY = "gbs.commit_stats.author_aliases.v1";
@@ -719,18 +720,28 @@ function escapeCsvCell(value: string | number | null | undefined): string {
   return s;
 }
 
-export function downloadTextFile(
+export async function downloadTextFile(
   content: string,
   filename: string,
-  mimeType: string
-): void {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  mimeType: string,
+  filterName = "导出文件",
+  extensions?: string[]
+): Promise<string | null> {
+  const inferredExt =
+    extensions ??
+    (() => {
+      const idx = filename.lastIndexOf(".");
+      return idx >= 0 && idx < filename.length - 1
+        ? [filename.slice(idx + 1).toLowerCase()]
+        : [];
+    })();
+  return saveTextFileWithDialog(
+    filename,
+    filterName,
+    inferredExt,
+    content,
+    mimeType
+  );
 }
 
 function buildCsvWithBom(headers: string[], rows: (string | number)[][]): string {
@@ -741,11 +752,11 @@ function buildCsvWithBom(headers: string[], rows: (string | number)[][]): string
   return `\uFEFF${lines.join("\r\n")}`;
 }
 
-export function exportCommitsCsv(
+export async function exportCommitsCsv(
   stats: AggregatedStats,
   rangeTitle: string,
   numstatIncluded: boolean
-): void {
+): Promise<string | null> {
   const headers = [
     "日期",
     "时间",
@@ -779,18 +790,20 @@ export function exportCommitsCsv(
     ];
   });
   const csv = buildCsvWithBom(headers, rows);
-  downloadTextFile(
+  return downloadTextFile(
     csv,
     `gbs-commit-details-${rangeTitle.replace(/\s+/g, "_")}.csv`,
-    "text/csv;charset=utf-8"
+    "text/csv;charset=utf-8",
+    "CSV 表格",
+    ["csv"]
   );
 }
 
-export function exportRepoSummaryCsv(
+export async function exportRepoSummaryCsv(
   stats: AggregatedStats,
   rangeTitle: string,
   numstatIncluded: boolean
-): void {
+): Promise<string | null> {
   const headers = [
     "项目仓库",
     "当前分支",
@@ -814,18 +827,20 @@ export function exportRepoSummaryCsv(
     r.topAuthors.map((a) => `${a.name}(${a.commits})`).join(" / "),
   ]);
   const csv = buildCsvWithBom(headers, rows);
-  downloadTextFile(
+  return downloadTextFile(
     csv,
     `gbs-repo-summary-${rangeTitle.replace(/\s+/g, "_")}.csv`,
-    "text/csv;charset=utf-8"
+    "text/csv;charset=utf-8",
+    "CSV 表格",
+    ["csv"]
   );
 }
 
-export function exportAuthorSummaryCsv(
+export async function exportAuthorSummaryCsv(
   stats: AggregatedStats,
   rangeTitle: string,
   numstatIncluded: boolean
-): void {
+): Promise<string | null> {
   const headers = [
     "成员(归并后)",
     "提交次数",
@@ -852,10 +867,12 @@ export function exportAuthorSummaryCsv(
       .join(" / "),
   ]);
   const csv = buildCsvWithBom(headers, rows);
-  downloadTextFile(
+  return downloadTextFile(
     csv,
     `gbs-author-summary-${rangeTitle.replace(/\s+/g, "_")}.csv`,
-    "text/csv;charset=utf-8"
+    "text/csv;charset=utf-8",
+    "CSV 表格",
+    ["csv"]
   );
 }
 
@@ -983,7 +1000,7 @@ function escapeHtml(raw: string): string {
 /**
  * 导出自包含可打印 HTML 单页报告（双击浏览器直接预览演示，Ctrl+P 一键另存 PDF）
  */
-export function exportStatsHtmlReport(
+export async function exportStatsHtmlReport(
   stats: AggregatedStats,
   options: {
     rangeTitle: string;
@@ -992,7 +1009,7 @@ export function exportStatsHtmlReport(
     metric: HeatmapMetric;
     palette?: HeatmapPalette;
   }
-): void {
+): Promise<string | null> {
   const { rangeTitle, authorLabel, numstatIncluded, metric, palette = "green" } =
     options;
   const { summary } = stats;
@@ -1203,10 +1220,12 @@ export function exportStatsHtmlReport(
 </body>
 </html>`;
 
-  downloadTextFile(
+  return downloadTextFile(
     html,
     `gbs-commit-report-${rangeTitle.replace(/\s+/g, "_")}.html`,
-    "text/html;charset=utf-8"
+    "text/html;charset=utf-8",
+    "HTML 报告",
+    ["html"]
   );
 }
 

@@ -1095,6 +1095,65 @@ pub async fn preflight_release_plan(
 }
 
 #[tauri::command]
+pub async fn save_text_file_with_dialog(
+    app: AppHandle,
+    default_name: String,
+    filter_name: String,
+    extensions: Vec<String>,
+    content: String,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let sanitized_name: String = default_name
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            _ => c,
+        })
+        .collect();
+
+    let ext_owned: Vec<String> = extensions
+        .into_iter()
+        .map(|e| e.trim().trim_start_matches('.').to_string())
+        .filter(|e| !e.is_empty())
+        .collect();
+
+    let picked = tokio::task::spawn_blocking(move || {
+        let mut builder = app.dialog().file().set_file_name(&sanitized_name);
+        if !ext_owned.is_empty() {
+            let ext_refs: Vec<&str> = ext_owned.iter().map(|s| s.as_str()).collect();
+            let label = if filter_name.trim().is_empty() {
+                "导出文件"
+            } else {
+                filter_name.trim()
+            };
+            builder = builder.add_filter(label, &ext_refs);
+        }
+        builder.blocking_save_file()
+    })
+    .await
+    .map_err(|e| format!("打开另存为对话框失败: {}", e))?;
+
+    let Some(file_path) = picked else {
+        return Ok(None);
+    };
+
+    let target_path = file_path
+        .into_path()
+        .map_err(|e| format!("解析保存路径失败: {}", e))?;
+    if let Some(parent) = target_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("创建目标目录失败: {}", e))?;
+        }
+    }
+    std::fs::write(&target_path, content.as_bytes())
+        .map_err(|e| format!("写入文件失败: {}", e))?;
+
+    Ok(Some(target_path.to_string_lossy().into_owned()))
+}
+
+#[tauri::command]
 pub async fn apply_hunk_patch(
     locks: State<'_, RepoLockRegistry>,
     repo_path: String,

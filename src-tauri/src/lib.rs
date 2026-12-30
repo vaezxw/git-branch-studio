@@ -73,6 +73,7 @@ pub fn run() {
             commands::collect_multi_repo_stats,
             commands::scan_release_branches,
             commands::preflight_release_plan,
+            commands::save_text_file_with_dialog,
             commands::apply_hunk_patch,
             commands::scan_staged_risks,
             commands::get_file_history,

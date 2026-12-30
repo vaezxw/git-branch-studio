@@ -730,7 +730,7 @@ export function ReleaseMasterModal({
     );
   };
 
-  const handleExportWindowNotice = (mode: "copy" | "download") => {
+  const handleExportWindowNotice = async (mode: "copy" | "download") => {
     const picked = plans.filter((p) => checkedPlanIds.includes(p.id));
     if (picked.length === 0) return;
     const md = buildWindowReleaseNoticeMarkdown(picked, preflightByPlan);
@@ -738,14 +738,20 @@ export function ReleaseMasterModal({
       void copyTextToClipboard(md, `已合并复制 ${picked.length} 张发布单的窗口发版通告`);
       return;
     }
-    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `gbs-release-notice-${new Date().toISOString().slice(0, 10)}.md`;
-    a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-    pushToast("success", "已下载窗口发版通告 Markdown 文件");
+    try {
+      const savedPath = await api.saveTextFileWithDialog(
+        `gbs-release-notice-${new Date().toISOString().slice(0, 10)}.md`,
+        "Markdown 文档",
+        ["md"],
+        md,
+        "text/markdown;charset=utf-8"
+      );
+      if (savedPath) {
+        pushToast("success", `已保存窗口发版通告：${savedPath}`);
+      }
+    } catch (err) {
+      pushToast("error", `导出失败：${String(err)}`);
+    }
   };
 
   const handleBatchCreateTag = async (plan: ReleasePlan) => {
@@ -1328,7 +1334,7 @@ export function ReleaseMasterModal({
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
-                        onClick={() => handleExportWindowNotice("copy")}
+                        onClick={() => void handleExportWindowNotice("copy")}
                         className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 font-medium cursor-pointer"
                       >
                         <Copy className="w-3 h-3" />
@@ -1336,7 +1342,7 @@ export function ReleaseMasterModal({
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleExportWindowNotice("download")}
+                        onClick={() => void handleExportWindowNotice("download")}
                         className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-[#161D2B] hover:bg-[#1E2738] border border-[#263147] text-slate-200 cursor-pointer"
                       >
                         <Download className="w-3 h-3" />

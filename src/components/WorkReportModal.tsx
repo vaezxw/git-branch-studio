@@ -385,7 +385,7 @@ export function WorkReportModal({
     void copyTextToClipboard(md, "已复制 Markdown 统计报告到剪贴板");
   };
 
-  const handleDownloadMarkdown = () => {
+  const handleDownloadMarkdown = async () => {
     if (!stats || stats.commits.length === 0) return;
     const md = buildStatsMarkdownReport(stats, {
       rangeTitle: selectedDateKey ?? rangeTitle,
@@ -394,25 +394,38 @@ export function WorkReportModal({
       includeDetails: true,
       includeHashAndAuthor,
     });
-    downloadTextFile(
-      md,
-      `gbs-commit-report-${rangeTitle.replace(/\s+/g, "_")}.md`,
-      "text/markdown;charset=utf-8"
-    );
-    pushToast("success", "已导出 Markdown 报告文件");
+    try {
+      const savedPath = await downloadTextFile(
+        md,
+        `gbs-commit-report-${rangeTitle.replace(/\s+/g, "_")}.md`,
+        "text/markdown;charset=utf-8",
+        "Markdown 文档",
+        ["md"]
+      );
+      if (savedPath) {
+        pushToast("success", `已保存 Markdown 报告：${savedPath}`);
+      }
+    } catch (err) {
+      pushToast("error", `导出失败：${String(err)}`);
+    }
   };
 
-  const handleExportCsv = (kind: "details" | "repo" | "author") => {
+  const handleExportCsv = async (kind: "details" | "repo" | "author") => {
     if (!stats) return;
-    if (kind === "details") {
-      exportCommitsCsv(stats, rangeTitle, numstatIncluded);
-      pushToast("success", "已导出提交明细 CSV（Excel 可直接打开）");
-    } else if (kind === "repo") {
-      exportRepoSummaryCsv(stats, rangeTitle, numstatIncluded);
-      pushToast("success", "已导出项目汇总 CSV");
-    } else {
-      exportAuthorSummaryCsv(stats, rangeTitle, numstatIncluded);
-      pushToast("success", "已导出成员汇总 CSV");
+    try {
+      let savedPath: string | null = null;
+      if (kind === "details") {
+        savedPath = await exportCommitsCsv(stats, rangeTitle, numstatIncluded);
+      } else if (kind === "repo") {
+        savedPath = await exportRepoSummaryCsv(stats, rangeTitle, numstatIncluded);
+      } else {
+        savedPath = await exportAuthorSummaryCsv(stats, rangeTitle, numstatIncluded);
+      }
+      if (savedPath) {
+        pushToast("success", `已导出 CSV：${savedPath}`);
+      }
+    } catch (err) {
+      pushToast("error", `导出 CSV 失败：${String(err)}`);
     }
   };
 
@@ -1448,7 +1461,7 @@ export function WorkReportModal({
             <button
               type="button"
               disabled={!stats || stats.commits.length === 0}
-              onClick={() => handleExportCsv("details")}
+              onClick={() => void handleExportCsv("details")}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#161D2B] hover:bg-[#1E2738] disabled:opacity-40 border border-[#263147] text-slate-200 cursor-pointer"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
@@ -1457,7 +1470,7 @@ export function WorkReportModal({
             <button
               type="button"
               disabled={!stats || stats.byRepo.length === 0}
-              onClick={() => handleExportCsv("repo")}
+              onClick={() => void handleExportCsv("repo")}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#161D2B] hover:bg-[#1E2738] disabled:opacity-40 border border-[#263147] text-slate-200 cursor-pointer"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-cyan-400" />
@@ -1466,7 +1479,7 @@ export function WorkReportModal({
             <button
               type="button"
               disabled={!stats || stats.byAuthor.length === 0}
-              onClick={() => handleExportCsv("author")}
+              onClick={() => void handleExportCsv("author")}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#161D2B] hover:bg-[#1E2738] disabled:opacity-40 border border-[#263147] text-slate-200 cursor-pointer"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-sky-400" />
@@ -1475,7 +1488,7 @@ export function WorkReportModal({
             <button
               type="button"
               disabled={!stats || stats.commits.length === 0}
-              onClick={handleDownloadMarkdown}
+              onClick={() => void handleDownloadMarkdown()}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#161D2B] hover:bg-[#1E2738] disabled:opacity-40 border border-[#263147] text-slate-200 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5 text-amber-400" />
@@ -1486,17 +1499,21 @@ export function WorkReportModal({
               disabled={!stats || stats.commits.length === 0}
               onClick={() => {
                 if (!stats) return;
-                exportStatsHtmlReport(stats, {
+                void exportStatsHtmlReport(stats, {
                   rangeTitle,
                   authorLabel,
                   numstatIncluded,
                   metric,
                   palette,
-                });
-                pushToast(
-                  "success",
-                  "已导出可打印 HTML 报告（浏览器打开即可预览或 Ctrl+P 另存 PDF）"
-                );
+                })
+                  .then((savedPath) => {
+                    if (savedPath) {
+                      pushToast("success", `已保存 HTML 报告：${savedPath}`);
+                    }
+                  })
+                  .catch((err) => {
+                    pushToast("error", `导出 HTML 失败：${String(err)}`);
+                  });
               }}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#161D2B] hover:bg-[#1E2738] disabled:opacity-40 border border-cyan-500/35 text-cyan-200 cursor-pointer"
               title="导出自包含可打印 HTML 单页报告（含热力图、分布图与明细，支持 Ctrl+P 另存 PDF）"

@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import * as api from "../api/tauri";
 import { useRepoStore } from "../stores/useRepoStore";
 import {
   applyWorkspaceImportBundle,
@@ -53,18 +54,24 @@ export function WorkspaceSyncModal({
     pushToast("success", "已保存 Issue 单号链接与后台提醒偏好");
   };
 
-  const handleExport = () => {
+  const handleExport = async () => {
     const bundle = buildWorkspaceExportBundle();
     const text = JSON.stringify(bundle, null, 2);
     void navigator.clipboard?.writeText(text);
-    const blob = new Blob([text], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `gbs-workspace-config-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-    pushToast("success", "已导出脱敏工作区配置（同时已复制到剪贴板）");
+    try {
+      const savedPath = await api.saveTextFileWithDialog(
+        `gbs-workspace-config-${new Date().toISOString().slice(0, 10)}.json`,
+        "JSON 配置",
+        ["json"],
+        text,
+        "application/json;charset=utf-8"
+      );
+      if (savedPath) {
+        pushToast("success", `已导出脱敏配置（并已复制）：${savedPath}`);
+      }
+    } catch (err) {
+      pushToast("error", `导出配置失败：${String(err)}`);
+    }
   };
 
   const handleImport = () => {
@@ -237,7 +244,7 @@ export function WorkspaceSyncModal({
               </div>
               <button
                 type="button"
-                onClick={handleExport}
+                onClick={() => void handleExport()}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#161D2B] hover:bg-[#1E2738] border border-[#263147] text-cyan-300 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />

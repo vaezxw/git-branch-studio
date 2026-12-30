@@ -19,6 +19,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: "1.0.1",
+    date: "2026-12-30",
+    title: "全部导出升级为系统原生「另存为」对话框，支持自由选择保存目录与路径回显",
+    notes: `### 本版重点改进
+- **全站导出接入原生「另存为」对话框**：新增 Tauri 命令 \`save_text_file_with_dialog\`，全面覆盖以下 7 处导出入口：
+  - 提交统计：明细 CSV / 项目汇总 CSV / 成员汇总 CSV / Markdown 报告 / 可打印 HTML 单页报告；
+  - 发布大师：窗口发版通告（\`.md\`）；
+  - 工作区配置：脱敏配置导出（\`.json\`）。
+- **清晰路径提示与非法字符清洗**：自动清洗 Windows 文件名非法字符；保存成功后 Toast 直接显示完整落盘路径，取消保存安静返回不打扰；非桌面（浏览器预览）环境自动平滑回退 Blob 下载。`,
+  },
+  {
     version: "1.0.0",
     date: "2026-12-30",
     title: "正式版 1.0.0 发布：发布大师跨仓管控台、提交统计代码热力图与报表中心、全新图文操作手册及存储位置透视",

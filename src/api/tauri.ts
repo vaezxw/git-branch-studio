@@ -746,6 +746,36 @@ export async function preflightReleasePlan(
   });
 }
 
+/**
+ * 弹出系统「另存为」对话框保存文本文件（桌面端原生对话框；非桌面环境自动回退浏览器 Blob 下载）。
+ * 返回实际保存路径（若用户取消则返回 null）。
+ */
+export async function saveTextFileWithDialog(
+  defaultName: string,
+  filterName: string,
+  extensions: string[],
+  content: string,
+  mimeType = "text/plain;charset=utf-8"
+): Promise<string | null> {
+  const safeName = defaultName.replace(/[<>:"/\\|?*]+/g, "_");
+  if (isTauriRuntime()) {
+    return invoke<string | null>("save_text_file_with_dialog", {
+      defaultName: safeName,
+      filterName,
+      extensions,
+      content,
+    });
+  }
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = safeName;
+  a.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  return safeName;
+}
+
 export async function applyHunkPatch(
   repoPath: string,
   patchText: string,
